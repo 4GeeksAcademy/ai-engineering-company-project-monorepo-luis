@@ -136,10 +136,24 @@ def transform_events_to_weekly_kpis(
     - cost_variance_events_count: count of unique kit_cost_variance_detected events.
     """
     aggregates: dict[tuple[str, str, date], dict[str, Any]] = {}
+    seen_dedup_keys: set[str] = set()
 
     for event in raw_events:
+        if not isinstance(event, dict):
+            logger.debug("Skipping malformed non-dict event in transformation")
+            continue
+
         event_type = event.get("event_type")
-        tags = event.get("tags", {})
+        raw_tags = event.get("tags", {})
+        tags = raw_tags if isinstance(raw_tags, dict) else {}
+
+        dedup_key = event.get("dedup_key") or tags.get("eventId") or tags.get("event_id") or event.get("id")
+        if dedup_key:
+            dedup_str = str(dedup_key)
+            if dedup_str in seen_dedup_keys:
+                logger.debug("Skipping duplicate event in transformation: dedup_key=%s", dedup_str)
+                continue
+            seen_dedup_keys.add(dedup_str)
 
         raw_office = str(tags.get("office", "")).strip().lower()
         if raw_office not in OFFICE_CURRENCY_MAPPING:

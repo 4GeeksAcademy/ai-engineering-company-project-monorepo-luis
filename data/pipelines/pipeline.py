@@ -36,10 +36,92 @@ from data.pipelines.db import (
 from data.pipelines.tasks import (
     extract_telemetry_events,
     load_reporting_metrics,
+    load_weekly_performance_metrics,
     optional_integrity_check,
     transform_weekly_kpis,
 )
+from data.pipelines.notifications import notify_failure
 from services.api.telemetry_storage import get_telemetry_engine
+
+# ------------------------------------------------------------
+# Subflows introduced for Stage 2 refactor
+# ------------------------------------------------------------
+
+
+@flow(name="extract-events-subflow", description="Extract telemetry events for a given window.")
+def extraction_subflow(
+    run_id: UUID,
+    window_start: date,
+    window_end: date,
+    telemetry_engine: Engine,
+    rep_engine: Engine,
+) -> list[dict[str, Any]]:
+    """Subflow that extracts raw events and logs execution details.
+
+    Returns the list of raw events. Errors are raised to let the caller handle
+    failure according to the original pipeline semantics.
+    """
+    update_pipeline_execution_log(run_id=run_id, checkpoint_phase="EXTRACTION", engine=rep_engine)
+    raw_events = extract_telemetry_events(
+        window_start=window_start,
+        window_end=window_end,
+        engine=telemetry_engine,
+    )
+    update_pipeline_execution_log(
+        run_id=run_id,
+        records_extracted=len(raw_events),
+        engine=rep_engine,
+    )
+    return raw_events
+
+
+@flow(name="transform-kpis-subflow", description="Transform raw events into KPI aggregates.")
+def transformation_subflow(
+    run_id: UUID,
+    raw_events: list[dict[str, Any]],
+    window_start: date,
+    rep_engine: Engine,
+) -> list[dict[str, Any]]:
+    """Subflow performing KPI aggregation.
+
+    Returns the list of aggregated KPI dictionaries.
+    """
+    update_pipeline_execution_log(run_id=run_id, checkpoint_phase="TRANSFORMATION", engine=rep_engine)
+    return transform_weekly_kpis(raw_events=raw_events, window_start=window_start)
+
+
+@flow(name="load-metrics-subflow", description="Load KPI aggregates into reporting schema.")
+def loading_subflow(
+    run_id: UUID,
+    aggregates: list[dict[str, Any]],
+    rep_engine: Engine,
+    simulate_load_failure: bool = False,
+) -> int:
+    """Subflow that loads aggregates and returns number of rows loaded.
+
+    Raises on failure to match original behaviour.
+    """
+    update_pipeline_execution_log(run_id=run_id, checkpoint_phase="LOADING", engine=rep_engine)
+    if simulate_load_failure:
+        load_reporting_metrics(
+            aggregates=aggregates,
+            run_id=run_id,
+            engine=rep_engine,
+            return_state=True,
+        )
+        # Force failure for evaluation
+        raise RuntimeError("Simulated critical failure during load task")
+
+    load_state = load_reporting_metrics(
+        aggregates=aggregates,
+        run_id=run_id,
+        engine=rep_engine,
+        return_state=True,
+    )
+    if load_state.is_failed():
+        raise RuntimeError(str(load_state.message))
+    return load_state.result()
+
 
 logger = logging.getLogger("nexova.data_pipeline")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
@@ -57,6 +139,40 @@ def get_iso_week_start(target_date: Optional[date] = None) -> date:
     today = datetime.now(timezone.utc).date()
     current_week_monday = today - timedelta(days=today.weekday())
     return current_week_monday - timedelta(days=7)
+
+
+def _record_critical_failure(
+    run_id: UUID,
+    phase: str,
+    window_start: date,
+    err_msg: str,
+    rep_engine: Engine,
+) -> dict[str, Any]:
+    """Persist failed run metadata and failure notification, returning the failure payload."""
+    logger.error(err_msg)
+    update_pipeline_execution_log(
+        run_id=run_id,
+        status="FAILED",
+        finished_at=datetime.now(timezone.utc),
+        error_details=err_msg,
+        engine=rep_engine,
+    )
+    try:
+        notify_failure(
+            run_id=run_id,
+            flow_name="weekly_business_performance_pipeline",
+            window_start=window_start,
+            error_details=err_msg,
+            engine=rep_engine,
+        )
+    except Exception as notify_exc:
+        logger.warning("Failed to persist failure notification: %s", notify_exc)
+    return {
+        "run_id": str(run_id),
+        "status": "FAILED",
+        "phase": phase,
+        "error": err_msg,
+    }
 
 
 @flow(
@@ -148,56 +264,40 @@ def weekly_business_performance_pipeline(
         engine=rep_engine,
     )
 
-    # 3. Critical Task 1: Extraction (Read-only with deduplication)
+    # 3. Critical Task 1: Extraction (Read-only with deduplication) via subflow
     try:
-        update_pipeline_execution_log(run_id=run_id, checkpoint_phase="EXTRACTION", engine=rep_engine)
-        raw_events = extract_telemetry_events(
+        raw_events = extraction_subflow(
+            run_id=run_id,
             window_start=window_start,
             window_end=window_end,
-            engine=tel_engine,
-        )
-        update_pipeline_execution_log(
-            run_id=run_id,
-            records_extracted=len(raw_events),
-            engine=rep_engine,
+            telemetry_engine=tel_engine,
+            rep_engine=rep_engine,
         )
     except Exception as exc:
-        err_msg = f"Critical extraction task failed: {exc}"
-        logger.error(err_msg)
-        update_pipeline_execution_log(
+        return _record_critical_failure(
             run_id=run_id,
-            status="FAILED",
-            finished_at=datetime.now(timezone.utc),
-            error_details=err_msg,
-            engine=rep_engine,
+            phase="EXTRACTION",
+            window_start=window_start,
+            err_msg=f"Critical extraction task failed: {exc}",
+            rep_engine=rep_engine,
         )
-        return {
-            "run_id": str(run_id),
-            "status": "FAILED",
-            "phase": "EXTRACTION",
-            "error": err_msg,
-        }
 
-    # 4. Critical Task 2: Transformation (Cached in-memory KPI aggregation)
+    # 4. Critical Task 2: Transformation via subflow
     try:
-        update_pipeline_execution_log(run_id=run_id, checkpoint_phase="TRANSFORMATION", engine=rep_engine)
-        aggregates = transform_weekly_kpis(raw_events=raw_events, window_start=window_start)
-    except Exception as exc:
-        err_msg = f"Critical transformation task failed: {exc}"
-        logger.error(err_msg)
-        update_pipeline_execution_log(
+        aggregates = transformation_subflow(
             run_id=run_id,
-            status="FAILED",
-            finished_at=datetime.now(timezone.utc),
-            error_details=err_msg,
-            engine=rep_engine,
+            raw_events=raw_events,
+            window_start=window_start,
+            rep_engine=rep_engine,
         )
-        return {
-            "run_id": str(run_id),
-            "status": "FAILED",
-            "phase": "TRANSFORMATION",
-            "error": err_msg,
-        }
+    except Exception as exc:
+        return _record_critical_failure(
+            run_id=run_id,
+            phase="TRANSFORMATION",
+            window_start=window_start,
+            err_msg=f"Critical transformation task failed: {exc}",
+            rep_engine=rep_engine,
+        )
 
     # 5. Non-Critical Step: Optional integrity check invoked with return_state=True
     optional_state = optional_integrity_check(
@@ -214,45 +314,23 @@ def weekly_business_performance_pipeline(
     else:
         logger.info("Optional integrity check completed successfully.")
 
-    # 6. Critical Task 3: Load (Atomic Idempotent UPSERT) handled with return_state=True
-    update_pipeline_execution_log(run_id=run_id, checkpoint_phase="LOADING", engine=rep_engine)
-    if simulate_load_failure:
-        load_state = load_reporting_metrics(
+    # 6. Critical Task 3: Load (Atomic Idempotent UPSERT) via subflow
+    try:
+        rows_loaded = loading_subflow(
+            run_id=run_id,
             aggregates=aggregates,
-            run_id=run_id,
-            engine=rep_engine,
-            return_state=True,
+            rep_engine=rep_engine,
+            simulate_load_failure=simulate_load_failure,
         )
-        # Force simulate failure for evaluation criteria
-        load_failed = True
-        err_msg = "Simulated critical failure during load task"
-    else:
-        load_state = load_reporting_metrics(
-            aggregates=aggregates,
+    except Exception as exc:
+        return _record_critical_failure(
             run_id=run_id,
-            engine=rep_engine,
-            return_state=True,
+            phase="LOADING",
+            window_start=window_start,
+            err_msg=f"Critical loading task failed: {exc}",
+            rep_engine=rep_engine,
         )
-        load_failed = load_state.is_failed()
-        err_msg = str(load_state.message) if load_failed else None
 
-    if load_failed:
-        logger.error("Critical loading task failed: %s", err_msg)
-        update_pipeline_execution_log(
-            run_id=run_id,
-            status="FAILED",
-            finished_at=datetime.now(timezone.utc),
-            error_details=err_msg,
-            engine=rep_engine,
-        )
-        return {
-            "run_id": str(run_id),
-            "status": "FAILED",
-            "phase": "LOADING",
-            "error": err_msg,
-        }
-
-    rows_loaded = load_state.result()
     update_pipeline_execution_log(
         run_id=run_id,
         records_loaded=rows_loaded,

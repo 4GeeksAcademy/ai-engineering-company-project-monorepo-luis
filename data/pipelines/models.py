@@ -31,6 +31,21 @@ from sqlalchemy.types import JSON
 # Dedicated metadata for the reporting schema
 reporting_metadata = MetaData(schema="reporting")
 
+# Table to record pipeline failure notifications
+pipeline_failure_notifications_table = Table(
+    "pipeline_failure_notifications",
+    reporting_metadata,
+    Column("id", Uuid, primary_key=True, default=uuid4,
+           server_default=text("gen_random_uuid()")),
+    Column("run_id", Uuid, nullable=False),
+    Column("flow_name", String(100), nullable=False),
+    Column("window_start", Date, nullable=False),
+    Column("error_details", Text, nullable=False),
+    Column("notified_at", DateTime(timezone=True), nullable=False,
+           server_default=text("clock_timestamp()")),
+    schema="reporting",
+)
+
 # 1. Weekly Office & Programme Performance Table
 weekly_office_program_performance_table = Table(
     "weekly_office_program_performance",
