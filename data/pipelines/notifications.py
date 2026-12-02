@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timezone
 from uuid import UUID
 
 from sqlalchemy import insert
@@ -13,7 +13,7 @@ from data.pipelines.db import get_reporting_engine
 def notify_failure(
     run_id: UUID,
     flow_name: str,
-    window_start: datetime,
+    window_start: date,
     error_details: str,
     engine: Engine | None = None,
 ) -> None:
@@ -22,14 +22,14 @@ def notify_failure(
     If `engine` is not provided, the default reporting engine is used.
     """
     eng = engine or get_reporting_engine()
-    # Ensure the table exists (no‑op if already created)
+    # Ensure the table exists (no-op if already created)
     reporting_metadata.create_all(eng, checkfirst=True)
     stmt = insert(pipeline_failure_notifications_table).values(
         run_id=run_id,
         flow_name=flow_name,
         window_start=window_start,
         error_details=error_details,
-        notified_at=datetime.utcnow(),
+        notified_at=datetime.now(timezone.utc),
     )
     with eng.begin() as conn:
         conn.execute(stmt)

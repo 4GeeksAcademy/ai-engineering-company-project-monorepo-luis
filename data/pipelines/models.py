@@ -35,9 +35,9 @@ reporting_metadata = MetaData(schema="reporting")
 pipeline_failure_notifications_table = Table(
     "pipeline_failure_notifications",
     reporting_metadata,
-    Column("id", String(36), primary_key=True, default=lambda: str(uuid4()),
+    Column("id", Uuid, primary_key=True, default=uuid4,
            server_default=text("gen_random_uuid()")),
-    Column("run_id", String(36), nullable=False),
+    Column("run_id", Uuid, nullable=False),
     Column("flow_name", String(100), nullable=False),
     Column("window_start", Date, nullable=False),
     Column("error_details", Text, nullable=False),
@@ -50,7 +50,7 @@ pipeline_failure_notifications_table = Table(
 weekly_office_program_performance_table = Table(
     "weekly_office_program_performance",
     reporting_metadata,
-    Column("id", String(36), primary_key=True, default=lambda: str(uuid4()), server_default=text("gen_random_uuid()")),
+    Column("id", Uuid, primary_key=True, default=uuid4, server_default=text("gen_random_uuid()")),
     Column("office", String(20), nullable=False),
     Column("programme_id", String(100), nullable=False),
     Column("week_start", Date, nullable=False),
@@ -79,7 +79,7 @@ weekly_office_program_performance_table = Table(
 pipeline_execution_logs_table = Table(
     "pipeline_execution_logs",
     reporting_metadata,
-    Column("run_id", String(36), primary_key=True, default=lambda: str(uuid4())),
+    Column("run_id", Uuid, primary_key=True),
     Column("flow_name", String(100), nullable=False),
     Column("trigger_mode", String(20), nullable=False),
     Column("window_start", Date, nullable=False),

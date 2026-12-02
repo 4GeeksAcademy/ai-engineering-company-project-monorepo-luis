@@ -15,6 +15,7 @@ from typing import Any, Optional
 from uuid import UUID, uuid4
 
 from prefect import task
+from prefect.cache_policies import NO_CACHE
 from sqlalchemy import Engine
 
 from data.pipelines.db import get_reporting_engine
@@ -56,9 +57,8 @@ def compute_transform_cache_key(context: Any, parameters: dict[str, Any]) -> str
     name="extract-telemetry-events",
     retries=3,
     retry_delay_seconds=30,
+    cache_policy=NO_CACHE,
     description="Extracts raw business telemetry events from telemetry_events in read-only mode with deduplication.",
-    cache_key_fn=None,
-    cache_expiration=None,
 )
 def extract_telemetry_events(
     window_start: date,
@@ -81,9 +81,9 @@ def extract_telemetry_events(
 # Task 2: Transformation with deterministic input-aware caching
 @task(
     name="transform-weekly-kpis",
+    cache_key_fn=compute_transform_cache_key,
+    cache_expiration=timedelta(hours=1),
     description="Transforms raw telemetry events into weekly business KPIs per office and programme.",
-    cache_key_fn=None,
-    cache_expiration=None,
 )
 def transform_weekly_kpis(
     raw_events: list[dict[str, Any]],
@@ -168,6 +168,7 @@ def load_weekly_performance_metrics(
     name="load-reporting-metrics",
     retries=3,
     retry_delay_seconds=30,
+    cache_policy=NO_CACHE,
     description="Loads aggregated KPIs into reporting.weekly_office_program_performance via atomic UPSERT.",
 )
 def load_reporting_metrics(
