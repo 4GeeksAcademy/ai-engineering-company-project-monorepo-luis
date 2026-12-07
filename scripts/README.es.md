@@ -30,3 +30,16 @@ python analyze.py incidents-nexova.csv
 ```bash
 python -m unittest discover -s packages/incident_analyzer/tests -v
 ```
+
+## `nightly_export.py` — Snapshot de telemetría (etapa 2)
+
+Ejecuta `python scripts/nightly_export.py` desde la raíz del repo con
+`SUPABASE_DB_URL` o `DATABASE_URL` de PostgreSQL configurada y las dependencias
+Python de la API instaladas. `TARGET_DATE=YYYY-MM-DD` selecciona una fecha UTC;
+si no se define, se usa el día anterior en UTC. Se exportan todas las columnas a
+`data/raw/telemetry_YYYY-MM-DD.csv`, con `tags` en formato JSON, sin reemplazar
+un snapshot existente. El directorio de salida debe admitir enlaces duros.
+
+Git ignora los snapshots, que pueden contener datos operativos sensibles: protege
+su almacenamiento y acceso. Esta etapa solo exporta CSV: todavía no ejecuta el
+pipeline, gestiona `job_runs` ni configura un scheduler.

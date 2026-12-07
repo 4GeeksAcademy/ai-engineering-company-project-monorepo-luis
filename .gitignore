@@ -13,3 +13,5 @@ __pycache__/
 !.env.example
 results.csv
 /services/api/data/
+/data/raw/telemetry_????-??-??.csv
+/data/raw/.telemetry_*.tmp

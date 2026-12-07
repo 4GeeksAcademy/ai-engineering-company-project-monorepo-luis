@@ -31,4 +31,17 @@ python analyze.py incidents-nexova.csv
 python -m unittest discover -s packages/incident_analyzer/tests -v
 ```
 
+## `nightly_export.py` — Telemetry snapshot (stage 2)
+
+Run `python scripts/nightly_export.py` from the repository root with
+`SUPABASE_DB_URL` or PostgreSQL `DATABASE_URL` set and the API Python dependencies
+installed. `TARGET_DATE=YYYY-MM-DD` optionally selects a UTC date; otherwise the
+previous UTC day is used. It exports all telemetry columns to
+`data/raw/telemetry_YYYY-MM-DD.csv`, with JSON-formatted `tags`, without replacing
+an existing snapshot. The output directory must support hard links.
+
+Snapshots are ignored by Git and may contain sensitive operational data; protect
+their storage and access. This stage only exports CSV: it does not yet invoke the
+pipeline, manage `job_runs`, or configure a scheduler.
+
 > _Spanish version: [README.es.md](./README.es.md)._
