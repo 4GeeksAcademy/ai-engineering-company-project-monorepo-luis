@@ -111,7 +111,7 @@ def test_failed_run_can_be_retried_for_same_date(engine):
     assert runs[0].error_message == "pipeline failed"
 
 
-def test_stale_processing_run_is_failed_before_new_claim(engine):
+def test_old_processing_run_keeps_lock_until_explicitly_finished(engine):
     started_at = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
     first = create_job_run(
         "nightly_export",
@@ -127,14 +127,14 @@ def test_stale_processing_run_is_failed_before_new_claim(engine):
         now=started_at + timedelta(minutes=31),
     )
 
-    assert next_run.status is JobRunClaimStatus.STARTED
+    assert next_run.status is JobRunClaimStatus.ALREADY_PROCESSING
     with engine.connect() as connection:
         runs = connection.execute(
             select(job_runs_table).order_by(job_runs_table.c.created_at)
         ).all()
-    assert runs[0].status == JobRunStatus.FAILED.value
-    assert "30 minute timeout" in runs[0].error_message
-    assert runs[1].status == JobRunStatus.PROCESSING.value
+    assert len(runs) == 1
+    assert runs[0].id == first.run_id
+    assert runs[0].status == JobRunStatus.PROCESSING.value
 
 
 def test_invalid_final_transition_is_rejected(engine):

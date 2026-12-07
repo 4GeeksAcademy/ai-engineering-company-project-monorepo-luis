@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Optional
 from uuid import UUID, uuid4
@@ -28,8 +28,6 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import IntegrityError
 
 from services.api.telemetry_storage import get_telemetry_engine
-
-DEFAULT_STALE_AFTER = timedelta(minutes=30)
 
 job_runs_metadata = MetaData()
 job_runs_table = Table(
@@ -171,7 +169,6 @@ def create_job_run(
     engine: Optional[Engine] = None,
     *,
     now: Optional[datetime] = None,
-    stale_after: timedelta = DEFAULT_STALE_AFTER,
 ) -> JobRunClaim:
     """Create and atomically claim a run, or report why it was not started.
 
@@ -181,30 +178,11 @@ def create_job_run(
     _validate_job_name(job_name)
     _validate_target_date(target_date)
     current = _normalize_now(now)
-    if stale_after <= timedelta(0):
-        raise ValueError("stale_after must be greater than zero")
-
     target_engine = engine or get_telemetry_engine()
     run_id = uuid4()
-    stale_before = current - stale_after
-    stale_message = f"Processing exceeded the {int(stale_after.total_seconds() // 60)} minute timeout."
 
     try:
         with target_engine.begin() as connection:
-            connection.execute(
-                update(job_runs_table)
-                .where(
-                    job_runs_table.c.job_name == job_name,
-                    job_runs_table.c.status == JobRunStatus.PROCESSING.value,
-                    job_runs_table.c.started_at <= stale_before,
-                )
-                .values(
-                    status=JobRunStatus.FAILED.value,
-                    finished_at=current,
-                    error_message=stale_message,
-                )
-            )
-
             if _has_completed_for_date(connection, job_name, target_date):
                 return JobRunClaim(JobRunClaimStatus.ALREADY_COMPLETED)
             if _has_processing_lock(connection, job_name):

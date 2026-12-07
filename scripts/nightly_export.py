@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export a UTC day's telemetry snapshot; pipeline orchestration is not yet enabled."""
+"""Export a UTC day's telemetry snapshot and run the weekly pipeline."""
 
 from __future__ import annotations
 
@@ -8,8 +8,10 @@ import json
 import logging
 import os
 import re
+import subprocess
 import sys
 import tempfile
+import time as system_time
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -21,8 +23,10 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from services.api.telemetry_storage import get_telemetry_engine, telemetry_events_table
+from services.job_runner import JobRunClaimStatus, JobRunStatus, create_job_run, update_job_run
 
 logger = logging.getLogger(__name__)
+JOB_NAME = "nightly_export"
 
 
 def resolve_target_date(value: Optional[str] = None) -> date:
@@ -96,19 +100,76 @@ def export_snapshot(
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        formatter = logging.Formatter(
+            "%(asctime)sZ %(levelname)s job=nightly_export %(message)s",
+            datefmt="%Y-%m-%dT%H:%M:%S",
+        )
+        formatter.converter = system_time.gmtime
+        handler.setFormatter(formatter)
+        logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
     try:
         target_date = resolve_target_date(os.getenv("TARGET_DATE"))
     except ValueError as exc:
-        logger.error("%s", exc)
+        logger.error("status=not_started %s", exc)
         return 1
 
     try:
-        destination, created = export_snapshot(target_date, REPO_ROOT / "data" / "raw")
+        engine = get_telemetry_engine()
+        claim = create_job_run(JOB_NAME, target_date, engine=engine)
     except Exception as exc:
-        logger.error("Telemetry snapshot export failed: %s", type(exc).__name__)
+        logger.error("status=not_started could not claim job: %s", type(exc).__name__)
         return 1
-    logger.info("Telemetry snapshot %s: %s", "created" if created else "already exists", destination)
+
+    if claim.status is not JobRunClaimStatus.STARTED:
+        logger.info("status=skipped reason=%s target_date=%s", claim.status.value, target_date)
+        return 0
+    if claim.run_id is None:
+        logger.error("status=unknown claimed job has no run ID")
+        return 1
+
+    logger.info("status=processing run_id=%s target_date=%s", claim.run_id, target_date)
+    phase = "export"
+    try:
+        destination, created = export_snapshot(target_date, REPO_ROOT / "data" / "raw", engine=engine)
+        logger.info(
+            "status=processing snapshot=%s path=%s",
+            "created" if created else "already_exists",
+            destination,
+        )
+        phase = "pipeline"
+        subprocess.run(
+            [sys.executable, "-m", "data.pipelines.pipeline", "--mode", "scheduled"],
+            cwd=REPO_ROOT,
+            check=True,
+        )
+        phase = "completion"
+        update_job_run(claim.run_id, JobRunStatus.COMPLETED, engine=engine)
+    except (Exception, KeyboardInterrupt) as exc:
+        if isinstance(exc, subprocess.CalledProcessError):
+            message = f"Pipeline subprocess exited with code {exc.returncode}"
+        elif isinstance(exc, OSError) and exc.strerror:
+            message = f"{phase} failed: {type(exc).__name__}: {exc.strerror}"
+        else:
+            message = f"{phase} failed: {type(exc).__name__}"
+        try:
+            update_job_run(claim.run_id, JobRunStatus.FAILED, engine=engine, error_message=message)
+        except Exception as update_exc:
+            logger.error(
+                "status=unknown run_id=%s %s; could not record failure: %s",
+                claim.run_id,
+                message,
+                type(update_exc).__name__,
+            )
+            return 1
+        logger.error("status=failed run_id=%s %s", claim.run_id, message)
+        return 1
+
+    logger.info("status=completed run_id=%s target_date=%s", claim.run_id, target_date)
     return 0
 
 

@@ -9,4 +9,4 @@ Cada subcarpeta dentro de `services/` debe corresponder a **un servicio concreto
 
 ## Ejecuciones de trabajos en segundo plano
 
-`job_runner.py` gestiona el estado de `public.job_runs` y la adquisición atómica del lock `processing`. Su migración habilita la seguridad a nivel de fila, por lo que el scheduler debe conectarse con un rol backend autorizado. En la siguiente adquisición, los registros `processing` con más de 30 minutos se marcan como fallidos, en línea con el timeout del lock existente en el pipeline.
+`job_runner.py` gestiona el estado de `public.job_runs` y la adquisición atómica del lock `processing`. Su migración habilita la seguridad a nivel de fila, por lo que el scheduler debe conectarse con un rol backend autorizado. Un registro `processing` no se libera automáticamente por antigüedad. Tras una terminación abrupta, un operador debe confirmar que tanto el job como su subprocess del pipeline hayan terminado antes de marcar la fila como `failed`, con hora de finalización y error. Se prevé un supervisor para la recuperación junto al scheduler.

@@ -31,7 +31,7 @@ python analyze.py incidents-nexova.csv
 python -m unittest discover -s packages/incident_analyzer/tests -v
 ```
 
-## `nightly_export.py` — Snapshot de telemetría (etapa 2)
+## `nightly_export.py` — Trabajo nocturno de telemetría
 
 Ejecuta `python scripts/nightly_export.py` desde la raíz del repo con
 `SUPABASE_DB_URL` o `DATABASE_URL` de PostgreSQL configurada y las dependencias
@@ -40,6 +40,13 @@ si no se define, se usa el día anterior en UTC. Se exportan todas las columnas 
 `data/raw/telemetry_YYYY-MM-DD.csv`, con `tags` en formato JSON, sin reemplazar
 un snapshot existente. El directorio de salida debe admitir enlaces duros.
 
+Aplica `services/api/migrations/003_job_runs.sql` antes de ejecutar con un rol
+backend autorizado. El job reclama `job_runs`, exporta el snapshot y lanza el
+pipeline semanal existente con `--mode scheduled`. El pipeline procesa la semana
+ISO completa anterior, independientemente de `TARGET_DATE`; el CSV es solo un
+respaldo. Se omiten fechas ya completadas y ejecuciones concurrentes. Si falla el
+subprocess, el job se marca como fallido.
+
 Git ignora los snapshots, que pueden contener datos operativos sensibles: protege
-su almacenamiento y acceso. Esta etapa solo exporta CSV: todavía no ejecuta el
-pipeline, gestiona `job_runs` ni configura un scheduler.
+su almacenamiento y acceso. Todavía no hay scheduler configurado. Una terminación
+abrupta puede requerir recuperación manual, como se describe en `services/README.es.md`.
