@@ -50,3 +50,11 @@ subprocess, el job se marca como fallido.
 Git ignora los snapshots, que pueden contener datos operativos sensibles: protege
 su almacenamiento y acceso. Todavía no hay scheduler configurado. Una terminación
 abrupta puede requerir recuperación manual, como se describe en `services/README.es.md`.
+
+Las pruebas enfocadas se ejecutan con
+`uv run --locked --project services/api python -m pytest services/api/tests/test_nightly_export.py services/api/tests/test_job_runner.py -q`.
+Para probar la concurrencia y el pipeline real en PostgreSQL, configura `NIGHTLY_TEST_DATABASE_URL`
+con una base PostgreSQL **descartable y vacía** llamada `nightly_stage4_test`, y ejecuta
+`uv run --locked --project services/api python -m pytest services/api/tests/test_nightly_postgres.py -q`.
+La prueba aplica migraciones y escribe filas sintéticas; no limpia la base de datos.
+Sin esa variable, la prueba PostgreSQL se omite.

@@ -51,4 +51,12 @@ Snapshots are ignored by Git and may contain sensitive operational data; protect
 their storage and access. A scheduler has not yet been configured. Abrupt
 termination may require manual recovery as described in `services/README.md`.
 
+The focused checks run with
+`uv run --locked --project services/api python -m pytest services/api/tests/test_nightly_export.py services/api/tests/test_job_runner.py -q`.
+For the PostgreSQL concurrency and real pipeline check, set `NIGHTLY_TEST_DATABASE_URL` to a
+**disposable, empty** PostgreSQL database named `nightly_stage4_test`, then run
+`uv run --locked --project services/api python -m pytest services/api/tests/test_nightly_postgres.py -q`.
+The check applies migrations and writes synthetic rows; it does not clean up the database.
+Without that variable the PostgreSQL check is skipped.
+
 > _Spanish version: [README.es.md](./README.es.md)._
