@@ -390,7 +390,7 @@ def weekly_business_performance_pipeline(
     }
 
 
-def main():
+def main() -> int:
     """CLI entrypoint to execute the pipeline directly: python data/pipelines/pipeline.py."""
     parser = argparse.ArgumentParser(description="Run the Nexova Business Performance Data Pipeline.")
     parser.add_argument(
@@ -424,7 +424,8 @@ def main():
         include_buffer_week=args.buffer_week,
     )
     print(f"Pipeline Result: {result}")
+    return 0 if result.get("status") == "COMPLETED" else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

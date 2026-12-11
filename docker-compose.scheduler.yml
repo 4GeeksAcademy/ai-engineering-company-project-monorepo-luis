@@ -1,0 +1,18 @@
+services:
+  nightly-scheduler:
+    build:
+      context: .
+      dockerfile: scripts/Dockerfile.scheduler
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    environment:
+      - SUPABASE_DB_URL
+      - DATABASE_URL
+      - TARGET_DATE
+      - TZ=UTC
+    volumes:
+      - telemetry-snapshots:/app/data/raw
+
+volumes:
+  telemetry-snapshots:

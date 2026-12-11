@@ -6,3 +6,7 @@ Cada subcarpeta dentro de `services/` debe corresponder a **un servicio concreto
 
 - **Propósito principal**: centralizar toda la lógica backend, APIs y consumidores de colas que dan soporte a los casos de uso de la compañía.
 - **Recomendación**: documenta en este archivo (o en sub-READMEs) los servicios que vayas añadiendo, su objetivo, tecnología usada y cómo ejecutarlos.
+
+## Ejecuciones de trabajos en segundo plano
+
+`job_runner.py` gestiona el estado de `public.job_runs` y la adquisición atómica del lock `processing`. Su migración habilita la seguridad a nivel de fila, por lo que el scheduler debe conectarse con un rol backend autorizado. Un registro `processing` no se libera automáticamente por antigüedad. Tras una terminación abrupta, un operador debe confirmar que tanto el job como su subprocess del pipeline hayan terminado antes de marcar la fila como `failed`, con hora de finalización y error. El scheduler supervisa la parada, pero no libera locks automáticamente tras una caída del host.

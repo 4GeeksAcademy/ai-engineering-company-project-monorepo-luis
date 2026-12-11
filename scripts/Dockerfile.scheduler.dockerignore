@@ -1,0 +1,17 @@
+**
+!data/
+!data/pipelines/
+!data/pipelines/**
+!scripts/
+!scripts/Dockerfile.scheduler
+!scripts/nightly_export.py
+!scripts/nightly_scheduler.py
+!services/
+!services/job_runner.py
+!services/api/
+!services/api/__init__.py
+!services/api/pyproject.toml
+!services/api/uv.lock
+!services/api/telemetry_storage.py
+**/__pycache__/
+**/*.pyc

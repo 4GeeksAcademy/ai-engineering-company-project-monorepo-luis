@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
+from prefect.testing.utilities import prefect_test_harness
 from sqlalchemy import create_engine, select
 from sqlalchemy.pool import StaticPool
 
@@ -29,8 +30,14 @@ from services.api.telemetry_storage import (
 )
 
 
+@pytest.fixture(scope="module")
+def isolated_prefect():
+    with prefect_test_harness():
+        yield
+
+
 @pytest.fixture
-def isolated_engines():
+def isolated_engines(isolated_prefect):
     """Create in-memory SQLite engines for telemetry and reporting."""
     tel_engine = create_engine(
         "sqlite:///:memory:",
