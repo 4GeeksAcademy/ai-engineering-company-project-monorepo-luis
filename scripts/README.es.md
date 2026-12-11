@@ -48,8 +48,34 @@ respaldo. Se omiten fechas ya completadas y ejecuciones concurrentes. Si falla e
 subprocess, el job se marca como fallido.
 
 Git ignora los snapshots, que pueden contener datos operativos sensibles: protege
-su almacenamiento y acceso. Todavía no hay scheduler configurado. Una terminación
-abrupta puede requerir recuperación manual, como se describe en `services/README.es.md`.
+su almacenamiento y acceso. Una terminación abrupta puede requerir recuperación
+manual, como se describe en `services/README.es.md`.
+
+### Scheduler dedicado
+
+`docker-compose.scheduler.yml` ejecuta un supervisor Python independiente cada
+día a las 02:00 UTC (equivalente a `0 2 * * *` UTC). El supervisor espera cada
+job y termina su grupo de procesos al detenerse; un job interrumpido puede
+conservar el lock para revisión. No libera automáticamente filas
+`processing` antiguas ni recupera trabajos tras una caída del host. Ejecuta una
+sola instancia del scheduler y verifica que los procesos hayan terminado antes
+de recuperar manualmente un job.
+
+Configura `SUPABASE_DB_URL` o `DATABASE_URL` de forma segura en la terminal, aplica
+las migraciones de telemetría, reporting y jobs, y ejecuta:
+
+```bash
+docker compose -f docker-compose.scheduler.yml up -d --build
+docker compose -f docker-compose.scheduler.yml logs -f nightly-scheduler
+docker compose -f docker-compose.scheduler.yml stop
+```
+
+El volumen `telemetry-snapshots` conserva los CSV; protege y respalda sus datos.
+`TARGET_DATE` es opcional y afecta cada ejecución programada mientras esté
+definida: elimínala tras las pruebas. El supervisor programa la próxima ejecución,
+sin recuperar automáticamente las que se perdieron mientras estaba detenido.
+Este archivo Compose es independiente del stack de desarrollo raíz, cuyo
+`.env.example` falta actualmente.
 
 Las pruebas enfocadas se ejecutan con
 `uv run --locked --project services/api python -m pytest services/api/tests/test_nightly_export.py services/api/tests/test_job_runner.py -q`.

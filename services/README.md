@@ -9,6 +9,6 @@ Each subfolder inside `services/` must correspond to **one specific service** (f
 
 ## Background job runs
 
-`job_runner.py` manages the `public.job_runs` state and atomic processing claim. Its migration enables row-level security, so the scheduler must connect with an authorized backend database role. A `processing` row is not automatically released based on age. After an abrupt termination, an operator must verify that both the job and its pipeline subprocess have stopped before marking the row `failed` with a finish time and error. A supervisor for recovery is planned with the scheduler.
+`job_runner.py` manages the `public.job_runs` state and atomic processing claim. Its migration enables row-level security, so the scheduler must connect with an authorized backend database role. A `processing` row is not automatically released based on age. After an abrupt termination, an operator must verify that both the job and its pipeline subprocess have stopped before marking the row `failed` with a finish time and error. The scheduler supervises shutdown but does not automatically clear locks after host failure.
 
 > _Spanish version: [README.es.md](./README.es.md)._
