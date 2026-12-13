@@ -139,3 +139,27 @@ El material oficial propone `uv add celery redis flower` y, como ejemplo, `celer
 ## Límites de esta auditoría
 
 Este archivo convierte y adapta requisitos del README oficial, identifica arquitectura existente y riesgos de integración. **No implementa** Redis/Celery, no modifica endpoints ni Compose, no ejecuta servicios, no configura sistemas externos y no constituye evidencia de aceptación académica. Los criterios literales de 4Geeks permanecen en el README enlazado.
+
+## Etapa 0: medición y selección inicial
+
+Se compararon las dos operaciones candidatas mencionadas en esta guía, sin datos reales ni servicios externos:
+
+| Operación | Entrada | Mínimo | Mediana | Máximo |
+|---|---:|---:|---:|---:|
+| `POST /api/incidents/analyze` | CSV de 50.000 filas, 5.200.101 bytes | 287,27 ms | 287,44 ms | 314,04 ms |
+| `GET /telemetry/report`, caché fría | 50.000 eventos | 645,52 ms | 739,61 ms | 746,69 ms |
+| `GET /telemetry/report`, caché caliente | Los mismos 50.000 eventos | 1,37 ms | 1,45 ms | 1,66 ms |
+
+Cada resultado corresponde a cinco solicitudes secuenciales, después de una ejecución inicial de calentamiento. Para la caché fría se vació la caché antes de cada solicitud; para la caliente no se vació. Se midió con `perf_counter` alrededor de la solicitud y la comprobación de su respuesta, usando FastAPI `TestClient` en proceso, Python 3.13.2 y Windows 11. La autenticación del CSV es real y se prepara antes de medir; sus datos son sintéticos. Los eventos se cargan antes de medir en SQLite en memoria aislado, siguiendo el patrón de pruebas del proyecto.
+
+**Selección inicial:** `GET /telemetry/report`, por su mayor mediana entre los candidatos cuando debe generar un informe sin caché. La caché actual dura 60 segundos: una conversión asíncrona debe considerar tanto aciertos como fallos de caché y el cambio de contrato para sus consumidores. El endpoint actualmente es público; el acceso al estado y al resultado no debe ampliar su exposición.
+
+Esta comparación no demuestra que sea el endpoint más lento de toda la API ni predice latencias de producción: los volúmenes de CSV y eventos no son directamente equivalentes, SQLite no representa PostgreSQL, y `TestClient` no mide red ni despliegue. Antes de cerrar la elección, contrastar otros candidatos relevantes y cargas reales autorizadas si se dispone de ellas. Tampoco es evidencia del requisito futuro de enqueue inferior a 200 ms.
+
+Para reproducir desde la raíz con un entorno que tenga instaladas las dependencias de desarrollo de la API:
+
+```powershell
+& 'services\api\.venv\Scripts\python.exe' -m scripts.benchmark_async_candidates
+```
+
+El script crea usuarios y eventos sintéticos en almacenamiento temporal o en memoria, comprueba los resultados y no requiere Docker ni una base de datos externa. Docker no estaba disponible durante esta medición. No se modificaron endpoints ni infraestructura.
