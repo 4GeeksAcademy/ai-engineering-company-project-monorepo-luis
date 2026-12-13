@@ -1,22 +1,26 @@
-# Dockerfile for FastAPI backend (static container)
-# Base image: Python 3.12 slim
 FROM python:3.12-slim AS base
 
-# Set working directory inside the container
 WORKDIR /app
-
-# Install uv (modern Python package manager) globally
 RUN pip install --no-cache-dir uv
 
-# Copy only the API source folder (services/api) into the image
-COPY api/ ./api/
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+ENV PREFECT_HOME=/tmp/prefect
 
-# Install Python dependencies using uv
-RUN uv pip install -r api/requirements.txt
+COPY services/api/pyproject.toml services/api/uv.lock ./services/api/
+RUN uv sync --locked --no-dev --no-install-project --project services/api
 
-# Expose the FastAPI default port
+RUN useradd --create-home --uid 10001 app
+COPY --chown=app:app services/api/ ./services/api/
+COPY --chown=app:app services/reporting/ ./services/reporting/
+COPY --chown=app:app services/telemetry/ ./services/telemetry/
+COPY --chown=app:app services/celery_app.py ./services/celery_app.py
+COPY --chown=app:app packages/incident_analyzer/ ./packages/incident_analyzer/
+COPY --chown=app:app data/pipelines/ ./data/pipelines/
+COPY --chown=app:app docs/telemetry/event-schemas.json ./docs/telemetry/event-schemas.json
+RUN mkdir -p /app/services/api/data && chown app:app /app/services/api/data
+
+USER app
 EXPOSE 8000
-
-# Default command runs Uvicorn with hot‑reload for development
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+CMD ["uvicorn", "services.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
 

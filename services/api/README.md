@@ -438,6 +438,41 @@ uv run seed
 The command reports inserted and already-existing suppliers. It does not replace
 records that match by supplier name and country.
 
+## Local queue infrastructure
+
+The optional `queues` Compose profile starts Redis, a separate Celery worker,
+and Flower. From the monorepo root:
+
+```bash
+docker compose --profile queues up -d --build backend redis worker flower
+docker compose exec worker celery -A services.celery_app:app inspect ping
+docker compose --profile queues logs -f redis worker flower
+docker compose --profile queues stop backend redis worker flower
+```
+
+Flower is available at `http://127.0.0.1:5555` and Redis at
+`127.0.0.1:6379`. Both are intended only for local development and have no
+authentication configured; do not expose them externally. The backend uses
+`services/api/.env.example`, including its development-only JWT placeholder.
+Do not use these example settings in production.
+
+The API, worker, and Flower receive the same `REDIS_URL`, which defaults in
+Compose to `redis://redis:6379/0`. Override it through the environment when
+needed; never commit production credentials. The worker and Flower wait for
+Redis's healthcheck, which indicates broker availability, not application
+readiness. Celery uses Redis as both broker and result backend and accepts
+JSON only. The worker runs with two processes and emits events for Flower.
+
+Redis uses append-only persistence in the `redis-data` volume and a 256 MB
+`noeviction` limit. At that limit writes can fail; monitor memory and handle
+enqueue errors explicitly when endpoints are integrated. Stopping services
+does not delete volumes. Persistence does not guarantee that every recent
+write survives a host failure. Rebuild worker and Flower after changing
+their Python code or dependencies.
+
+This stage only establishes infrastructure: no application task, retries,
+DLQ, or asynchronous endpoint has been implemented yet.
+
 ## AUTH-01: authentication delivery plan
 
 ### Stage 1 status and sources

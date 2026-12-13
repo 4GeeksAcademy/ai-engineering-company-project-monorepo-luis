@@ -163,3 +163,11 @@ Para reproducir desde la raíz con un entorno que tenga instaladas las dependenc
 ```
 
 El script crea usuarios y eventos sintéticos en almacenamiento temporal o en memoria, comprueba los resultados y no requiere Docker ni una base de datos externa. Docker no estaba disponible durante esta medición. No se modificaron endpoints ni infraestructura.
+
+## Etapa 1: infraestructura local
+
+El perfil opcional `queues` incorpora Redis, un worker Celery independiente y Flower. La configuración, comandos y límites están en [el README de la API](services/api/README.md#local-queue-infrastructure).
+
+Validación local del 13 de diciembre de 2026: Compose construyó los servicios; Redis respondió con `noeviction` y persistencia AOF activada; la API respondió `200` en `/health`; Flower respondió `200`; el worker respondió a `inspect ping`. Con la API detenida, una tarea integrada de Celery procesó el valor sintético `42` y devolvió el resultado por Redis.
+
+Esta comprobación no valida todavía tareas de negocio, reintentos, DLQ, recuperación ante caída del host ni los endpoints asíncronos. La captura de Flower y la evidencia de fallos quedan pendientes para etapas posteriores.
