@@ -496,9 +496,9 @@ The registry records the task ID, name, visibility and optional owner. Report
 date ranges and aggregated results are stored separately in
 `async_telemetry_reports`; broker messages and Celery results contain only the
 task ID. Public tasks have no owner; private tasks require
-an owner. These fields do not themselves authorize access: a future task
-endpoint must enforce them. The current telemetry report is public and does
-not require shared upload storage.
+an owner. These fields do not themselves authorize access: the task endpoint
+only exposes public telemetry reports and returns 404 for private tasks.
+The current telemetry report does not require shared upload storage.
 
 Celery result keys expire after 24 hours. Report results are no longer returned
 after 24 hours, and the cleanup command removes their stored contents. Terminal registry records and DLQ
@@ -556,6 +556,45 @@ writing the result twice. Late acknowledgement and Redis redelivery allow a
 lost worker to be recovered; the 110-second lease and 300-second broker
 visibility timeout can delay recovery. If persistence itself is unavailable
 after retries, inspect the logged storage failure: a DLQ record is not assured.
+
+### Monitoring and recovery
+
+- Open Flower at `http://127.0.0.1:5555` and inspect the Tasks and Workers
+  pages. Flower displays Celery events; a failed task there does **not** prove
+  that the database DLQ write succeeded. Flower event history is in memory and
+  can be lost when Flower restarts. Its API is not enabled for unauthenticated
+  use. Do not expose the development instance or its task details publicly.
+- Correlate the task ID across API and worker logs:
+  `docker compose --profile queues logs --since 15m backend worker flower`.
+  The API logs enqueue or an unconfirmed enqueue. The worker logs `started`,
+  `retry`, `success`, `failed`, `dlq`, and `storage_failed` as applicable.
+  `attempt_finished` includes the attempt outcome and elapsed seconds;
+  attempt 0 means no execution was claimed. A hard-killed worker cannot emit
+  its final log. Logs intentionally use error categories and exception types
+  rather than raw exception text, which may contain secrets or personal data.
+- Inspect the most recent DLQ rows in the configured task database:
+
+  ```bash
+  docker compose --profile queues exec worker python -c "from sqlalchemy import select; from services.api.task_storage import get_task_engine, dead_letters_table as t; c=get_task_engine().connect(); rows=c.execute(select(t.c.task_id,t.c.attempt_number,t.c.error_message,t.c.failed_at).order_by(t.c.failed_at.desc()).limit(20)); [print(*row) for row in rows]; c.close()"
+  ```
+
+  If `storage_failed` appears, check task database availability and permissions;
+  the transaction may have rolled back and no DLQ entry is guaranteed.
+  Investigate unfinished registry entries separately; they do not expire
+  automatically.
+- Check Redis with `docker compose --profile queues exec redis redis-cli ping`
+  and `docker compose --profile queues exec redis redis-cli INFO memory`.
+  Monitor `used_memory` against `maxmemory` and alert before saturation;
+  `noeviction` rejects writes at the limit. Investigate memory and retention
+  before retrying. Do not flush Redis or delete volumes as a recovery step.
+- After restoring a failed dependency, use
+  `docker compose --profile queues up -d backend redis worker flower` and
+  `docker compose --profile queues exec worker celery -A services.celery_app:app inspect ping`.
+  Inspect logs, task state and the DLQ. Unacknowledged messages may be redelivered
+  after the configured visibility timeout; duplicates are possible. A 503
+  with an unconfirmed task ID may or may not have been published: do not
+  blindly resubmit, and reconcile it with the registry, logs and broker.
+  This stage has no automatic reconciliation or replay command.
 
 ## AUTH-01: authentication delivery plan
 

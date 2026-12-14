@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 from datetime import datetime, timedelta, timezone
+from time import monotonic
 from uuid import UUID, uuid4
 
 from celery.exceptions import Ignore, Reject, SoftTimeLimitExceeded
@@ -151,17 +152,20 @@ def _finish(task_id: UUID, token: UUID, report, attempt: int, error: str | None)
     time_limit=90,
 )
 def generate_report(self, task_id: str):
-    start_time = datetime.now(timezone.utc)
+    start_time = monotonic()
     token = uuid4()
     attempt = 0
+    outcome = "error"
     try:
         identifier = UUID(task_id)
         if self.request.id != task_id:
             raise ValueError("Task identifier does not match the delivery")
         state, row = _claim(identifier, token, min(self.request.retries + 1, 4))
         if state == "success":
+            outcome = "already_completed"
             return {"task_id": task_id}
         if state == "failure":
+            outcome = "already_failed"
             raise RuntimeError("Telemetry report failed")
         if state == "leased":
             delay = max(
@@ -179,10 +183,13 @@ def generate_report(self, task_id: str):
             except BrokerError as exc:
                 logger.error("task_id=%s state=defer_failed error=%s", task_id, type(exc).__name__)
                 raise Reject("Unable to defer task", requeue=True) from None
+            outcome = "deferred"
             raise Ignore()
         attempt = row["attempts"]
         if state == "exhausted":
             _finish(identifier, token, None, attempt, "Worker lost after maximum attempts")
+            outcome = "failure"
+            logger.error("task_id=%s attempt=%s state=failed error=worker_lost", task_id, attempt)
             raise RuntimeError("Telemetry report failed after maximum attempts")
 
         logger.info("task_id=%s attempt=%s state=started", task_id, attempt)
@@ -213,11 +220,14 @@ def generate_report(self, task_id: str):
                     "task_id=%s attempt=%s state=retry delay=%s error=%s",
                     task_id, attempt, delay, type(exc).__name__,
                 )
+                outcome = "retry"
                 raise self.retry(
                     exc=RuntimeError("Telemetry storage temporarily unavailable"),
                     countdown=delay,
                 ) from None
             _finish(identifier, token, None, attempt, "Telemetry storage temporarily unavailable")
+            outcome = "failure"
+            logger.error("task_id=%s attempt=%s state=failed error=retry_exhausted", task_id, attempt)
             raise RuntimeError("Telemetry report failed after maximum attempts") from None
         except Exception as exc:
             logger.error(
@@ -225,11 +235,14 @@ def generate_report(self, task_id: str):
                 task_id, attempt, type(exc).__name__,
             )
             _finish(identifier, token, None, attempt, "Telemetry report processing failed")
+            outcome = "failure"
             raise RuntimeError("Telemetry report processing failed") from None
         _finish(identifier, token, report, attempt, None)
+        outcome = "success"
         logger.info("task_id=%s attempt=%s state=success", task_id, attempt)
         return {"task_id": task_id}
     except SoftTimeLimitExceeded:
+        outcome = "timeout"
         logger.error("task_id=%s attempt=%s state=timeout_outside_report", task_id, attempt)
         if attempt:
             raise Reject("Task timed out; requeueing", requeue=True) from None
@@ -240,12 +253,14 @@ def generate_report(self, task_id: str):
             ) from None
         raise RuntimeError("Task timed out; DLQ persistence not assured") from None
     except (OperationalError, DatabaseTimeout) as exc:
+        outcome = "storage_failure"
         if attempt == 0 and self.request.retries < 3:
             delay = 2 ** (self.request.retries + 1)
             logger.warning(
                 "task_id=%s attempt=0 state=storage_retry delay=%s error=%s",
                 task_id, delay, type(exc).__name__,
             )
+            outcome = "storage_retry"
             raise self.retry(
                 exc=RuntimeError("Task storage temporarily unavailable"), countdown=delay
             ) from None
@@ -255,11 +270,15 @@ def generate_report(self, task_id: str):
         )
         raise RuntimeError("Task storage or DLQ persistence failed") from None
     except SQLAlchemyError as exc:
+        outcome = "storage_failure"
         logger.error(
             "task_id=%s attempt=%s state=storage_failed error=%s",
             task_id, attempt, type(exc).__name__,
         )
         raise RuntimeError("Task storage or DLQ persistence failed") from None
     finally:
-        elapsed = (datetime.now(timezone.utc) - start_time).total_seconds()
-        logger.info("task_id=%s attempt=%s duration_seconds=%.3f", task_id, attempt, elapsed)
+        elapsed = monotonic() - start_time
+        logger.info(
+            "task_id=%s attempt=%s state=attempt_finished outcome=%s duration_seconds=%.3f",
+            task_id, attempt, outcome, elapsed,
+        )

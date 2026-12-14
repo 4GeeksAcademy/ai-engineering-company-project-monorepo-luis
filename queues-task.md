@@ -191,3 +191,9 @@ Se acordaron cuatro ejecuciones como máximo (inicial y tres reintentos), espera
 `GET /telemetry/report` ahora encola y responde `202` con un ID; el contrato síncrono anterior se conserva en `GET /telemetry/report/sync`. `GET /tasks/{task_id}` expone el estado y, al completarse, el informe agregado. Las tareas privadas no se exponen. El mapeo de estados, errores y el caso de publicación no confirmada están documentados en [el README de la API](services/api/README.md#telemetry-report-worker).
 
 En Compose aislado se verificó el flujo hasta obtener un informe, los estados y errores, 404 para IDs privados/desconocidos, 410 al expirar y 503 con Redis detenido. Con el reporte bloqueado más de dos segundos, el encolado tardó 21,29 ms; una medición tras arrancar la API fue 150,57 ms. Son mediciones locales, no garantías de producción.
+
+## Etapa 5: observabilidad y operación
+
+Cada intento registra resultado y duración, además de eventos separados de inicio, reintento, fallo y DLQ. El [README de la API](services/api/README.md#monitoring-and-recovery) documenta Flower, inspección de la DLQ, memoria de Redis, recuperación y límites de confidencialidad.
+
+En Compose aislado se observó en Flower una tarea exitosa y otra fallida; la segunda se confirmó separadamente en la DLQ con cuatro intentos. Los logs reflejaron las esperas de 2, 4 y 8 segundos y no contenían la contraseña sintética de PostgreSQL. Flower no sustituye la consulta a la DLQ y su historial no persiste tras reinicio. La captura de entrega y la validación final siguen pendientes de la etapa 6.
