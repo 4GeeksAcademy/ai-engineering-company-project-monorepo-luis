@@ -171,3 +171,11 @@ El perfil opcional `queues` incorpora Redis, un worker Celery independiente y Fl
 Validación local del 13 de diciembre de 2026: Compose construyó los servicios; Redis respondió con `noeviction` y persistencia AOF activada; la API respondió `200` en `/health`; Flower respondió `200`; el worker respondió a `inspect ping`. Con la API detenida, una tarea integrada de Celery procesó el valor sintético `42` y devolvió el resultado por Redis.
 
 Esta comprobación no valida todavía tareas de negocio, reintentos, DLQ, recuperación ante caída del host ni los endpoints asíncronos. La captura de Flower y la evidencia de fallos quedan pendientes para etapas posteriores.
+
+## Etapa 2: registro y DLQ
+
+La API y el worker comparten un registro independiente de tareas y una tabla de fallos terminales mediante `TASK_DATABASE_URL`: SQLite en un volumen local para desarrollo o PostgreSQL compartido para despliegues. El reporte elegido no recibe uploads, por lo que no se añade almacenamiento temporal de archivos.
+
+Los resultados de Celery caducan a las 24 horas. Los registros terminales y la DLQ se conservan 30 días y se eliminan mediante una limpieza programada por el operador; sin esa ejecución pueden permanecer más tiempo. Los registros sin finalizar requieren seguimiento separado. Los comandos, permisos, visibilidad y límites están en [el README de la API](services/api/README.md#task-storage-and-retention).
+
+Se verificaron SQLite compartido entre contenedores y tras reiniciar el worker, la migración y operaciones en PostgreSQL aislado, la expiración real de Redis y la reversión de la transacción si falla la escritura de DLQ. La integración con tareas reales, saneamiento de errores y autorización de consultas se implementará en las siguientes etapas.

@@ -25,10 +25,12 @@ services:
     volumes:
       - ./services/api:/app/services/api:ro
       - backend-data:/app/services/api/data
+      - task-data:/var/lib/nexova/tasks
     env_file:
       - ./services/api/.env.example
     environment:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      TASK_DATABASE_URL: ${TASK_DATABASE_URL:-sqlite:////var/lib/nexova/tasks/tasks.db}
       NEXOVA_AUTH_DB_PATH: /app/services/api/data/auth.json
       NEXOVA_SUPPLIERS_DB_PATH: /app/services/api/data/suppliers.json
     networks:
@@ -58,6 +60,9 @@ services:
     command: ["celery", "-A", "services.celery_app:app", "worker", "--loglevel=info", "--concurrency=2", "--events"]
     environment:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      TASK_DATABASE_URL: ${TASK_DATABASE_URL:-sqlite:////var/lib/nexova/tasks/tasks.db}
+    volumes:
+      - task-data:/var/lib/nexova/tasks
     depends_on:
       redis:
         condition: service_healthy
@@ -87,4 +92,5 @@ networks:
 volumes:
   backend-data:
   redis-data:
+  task-data:
 

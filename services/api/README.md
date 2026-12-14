@@ -470,8 +470,51 @@ does not delete volumes. Persistence does not guarantee that every recent
 write survives a host failure. Rebuild worker and Flower after changing
 their Python code or dependencies.
 
-This stage only establishes infrastructure: no application task, retries,
-DLQ, or asynchronous endpoint has been implemented yet.
+The storage foundation is present, but no application task, retry policy,
+DLQ integration, or asynchronous endpoint has been implemented yet.
+
+### Task storage and retention
+
+The API and worker share `TASK_DATABASE_URL`. Compose defaults to an isolated
+SQLite database in the `task-data` volume. Before using task storage locally,
+initialize it once after starting the worker:
+
+```bash
+docker compose --profile queues exec worker python -m services.api.task_storage init-sqlite
+```
+
+For deployments or workers on different hosts, configure a shared PostgreSQL
+`TASK_DATABASE_URL` instead; do not use a local SQLite volume across hosts.
+Apply [migration 004](migrations/004_async_tasks.sql) to that database before
+starting task processing. It enables row-level security: configure an
+appropriately privileged service role and policies, and do not grant anonymous
+access. Do not commit credentials. SQLite initialization deliberately refuses
+to create PostgreSQL tables; migration and access control are operator tasks.
+
+The registry records the task ID, name, visibility and optional owner, but not
+the request payload or result. Public tasks have no owner; private tasks require
+an owner. These fields do not themselves authorize access: a future task
+endpoint must enforce them. The current telemetry report is public and does
+not require shared upload storage.
+
+Celery result keys expire after 24 hours. Terminal registry records and DLQ
+entries become eligible for removal 30 days after completion. Until removal,
+the registry can distinguish an expired result from an unknown ID; afterward,
+the ID is unknown. Unfinished records have no automatic expiry and require
+operational monitoring. The caller must pass a sanitized, non-sensitive error
+message to `finish_task`; a terminal failure and its DLQ record are committed
+together, and database failures are propagated.
+
+Run the cleanup command against the same database using an operator-managed
+schedule, for example daily:
+
+```bash
+docker compose --profile queues exec worker python -m services.api.task_storage purge-expired
+```
+
+No scheduler is started by this project. Records can remain beyond 30 days
+until the scheduled cleanup succeeds; monitor its exit status and retry failures.
+Stopping services does not remove the task volume.
 
 ## AUTH-01: authentication delivery plan
 

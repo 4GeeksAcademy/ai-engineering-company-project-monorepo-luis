@@ -18,7 +18,8 @@ COPY --chown=app:app services/celery_app.py ./services/celery_app.py
 COPY --chown=app:app packages/incident_analyzer/ ./packages/incident_analyzer/
 COPY --chown=app:app data/pipelines/ ./data/pipelines/
 COPY --chown=app:app docs/telemetry/event-schemas.json ./docs/telemetry/event-schemas.json
-RUN mkdir -p /app/services/api/data && chown app:app /app/services/api/data
+RUN mkdir -p /app/services/api/data /var/lib/nexova/tasks \
+    && chown app:app /app/services/api/data /var/lib/nexova/tasks
 
 USER app
 EXPOSE 8000

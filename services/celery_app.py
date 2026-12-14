@@ -12,5 +12,6 @@ app.conf.update(
     task_serializer="json",
     result_serializer="json",
     task_track_started=True,
+    result_expires=24 * 60 * 60,
     broker_connection_retry_on_startup=True,
 )
