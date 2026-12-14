@@ -441,13 +441,13 @@ records that match by supplier name and country.
 ## Local queue infrastructure
 
 The optional `queues` Compose profile starts Redis, a separate Celery worker,
-and Flower. From the monorepo root:
+an outbox dispatcher, and Flower. From the monorepo root:
 
 ```bash
-docker compose --profile queues up -d --build backend redis worker flower
+docker compose --profile queues up -d --build backend redis worker task-dispatcher flower
 docker compose exec worker celery -A services.celery_app:app inspect ping
-docker compose --profile queues logs -f redis worker flower
-docker compose --profile queues stop backend redis worker flower
+docker compose --profile queues logs -f redis worker task-dispatcher flower
+docker compose --profile queues stop backend redis worker task-dispatcher flower
 ```
 
 Flower is available at `http://127.0.0.1:5555` and Redis at
@@ -456,7 +456,7 @@ authentication configured; do not expose them externally. The backend uses
 `services/api/.env.example`, including its development-only JWT placeholder.
 Do not use these example settings in production.
 
-The API, worker, and Flower receive the same `REDIS_URL`, which defaults in
+The API, worker, dispatcher, and Flower receive the same `REDIS_URL`, which defaults in
 Compose to `redis://redis:6379/0`. Override it through the environment when
 needed; never commit production credentials. The worker and Flower wait for
 Redis's healthcheck, which indicates broker availability, not application
@@ -477,7 +477,8 @@ report is available separately at `/telemetry/report/sync`.
 
 The API and worker share `TASK_DATABASE_URL`. Compose defaults to an isolated
 SQLite database in the `task-data` volume. Before using task storage locally,
-initialize it once after starting the worker:
+initialize it after starting the worker, including when upgrading an existing
+task database to add the outbox table:
 
 ```bash
 docker compose --profile queues exec worker python -m services.api.task_storage init-sqlite
@@ -485,8 +486,9 @@ docker compose --profile queues exec worker python -m services.api.task_storage 
 
 For deployments or workers on different hosts, configure a shared PostgreSQL
 `TASK_DATABASE_URL` instead; do not use a local SQLite volume across hosts.
-Apply [migration 004](migrations/004_async_tasks.sql) followed by
-[migration 005](migrations/005_async_telemetry_reports.sql) to that database
+Apply [migration 004](migrations/004_async_tasks.sql),
+[migration 005](migrations/005_async_telemetry_reports.sql), and
+[migration 006](migrations/006_async_telemetry_outbox.sql) in order to that database
 before starting task processing. They enable row-level security: configure an
 appropriately privileged service role and policies, and do not grant anonymous
 access. Do not commit credentials. SQLite initialization deliberately refuses
@@ -529,10 +531,19 @@ of `TASK_DATABASE_URL`. Provide the appropriate PostgreSQL URL to the Compose
 environment without committing credentials. SQLite task storage must be
 initialized again after this stage to create the new report table.
 
-The API calls `register_telemetry_report` with normalized UTC dates, then
+The API registers the report and its outbox entry in one transaction, then
 enqueues `telemetry.generate_report` with the registered UUID as both Celery
-task ID and its only argument. The task calls the existing report builder and
-persists the aggregated output. The compatibility endpoint retains its cache.
+task ID and its only argument. After a confirmed publication the outbox entry
+is removed. The dispatcher retries entries at least 30 seconds old every
+5 seconds, in batches of at most 100. It must remain running with access to
+the same task database and Redis; monitor its logs and service availability.
+If the API or dispatcher stops after publication but before removing the
+entry, a duplicate delivery is possible. The task lease and conditional
+completion protect the report result. This mechanism covers entries created
+after migration 006; older unfinished tasks require operator investigation.
+It does not guarantee recovery of a message that Redis acknowledged and
+subsequently lost. The task calls the existing report builder and persists
+the aggregated output. The compatibility endpoint retains its cache.
 
 `GET /tasks/{task_id}` returns `task_id`, `status` and `result` (null until
 success). Celery `PENDING`, `RECEIVED` and `RETRY` map to `pending`; `STARTED`
@@ -542,9 +553,9 @@ outcomes take precedence over Redis state. Unknown and private task IDs return
 Only public telemetry tasks are exposed; private task authorization is not
 implemented. Database or broker failures return 503 without internal errors.
 If enqueue returns 503 with a `task_id`, publication is uncertain: Redis may
-have received the message despite the error. Keep that ID for reconciliation;
-do not blindly resubmit. An unconfirmed entry can remain pending and requires
-operator investigation.
+have received the message despite the error. Keep that ID and do not blindly
+resubmit: the dispatcher can publish the same task later when Redis recovers.
+An unavailable dispatcher or task database prevents automatic recovery.
 
 An execution has a 70-second soft limit and a 90-second hard limit; PostgreSQL
 connections time out after 5 seconds and statements after 60 seconds. Redis
@@ -565,7 +576,7 @@ after retries, inspect the logged storage failure: a DLQ record is not assured.
   can be lost when Flower restarts. Its API is not enabled for unauthenticated
   use. Do not expose the development instance or its task details publicly.
 - Correlate the task ID across API and worker logs:
-  `docker compose --profile queues logs --since 15m backend worker flower`.
+  `docker compose --profile queues logs --since 15m backend worker task-dispatcher flower`.
   The API logs enqueue or an unconfirmed enqueue. The worker logs `started`,
   `retry`, `success`, `failed`, `dlq`, and `storage_failed` as applicable.
   `attempt_finished` includes the attempt outcome and elapsed seconds;
@@ -588,13 +599,13 @@ after retries, inspect the logged storage failure: a DLQ record is not assured.
   `noeviction` rejects writes at the limit. Investigate memory and retention
   before retrying. Do not flush Redis or delete volumes as a recovery step.
 - After restoring a failed dependency, use
-  `docker compose --profile queues up -d backend redis worker flower` and
+  `docker compose --profile queues up -d backend redis worker task-dispatcher flower` and
   `docker compose --profile queues exec worker celery -A services.celery_app:app inspect ping`.
   Inspect logs, task state and the DLQ. Unacknowledged messages may be redelivered
   after the configured visibility timeout; duplicates are possible. A 503
   with an unconfirmed task ID may or may not have been published: do not
-  blindly resubmit, and reconcile it with the registry, logs and broker.
-  This stage has no automatic reconciliation or replay command.
+  blindly resubmit. Inspect the dispatcher logs for `outbox_recovery_failed`
+  or `outbox_cleanup_failed`, and restore the task database and broker.
 
 ## AUTH-01: authentication delivery plan
 

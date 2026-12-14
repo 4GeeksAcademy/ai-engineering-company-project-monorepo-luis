@@ -219,4 +219,10 @@ task_id=0840174c-0d41-4769-b241-5cd11b21a40d attempt=4 state=dlq
 
 La [captura de Flower](flower-stage6.png) muestra esa tarea fallida y tareas exitosas; la DLQ se consultó por separado. Los logs revisados no contenían la contraseña sintética usada en la prueba. El fallo de escritura de la DLQ se comprobó mediante un trigger SQLite: la transacción revierte y se informa el error, sin afirmar que el fallo haya quedado persistido.
 
-Siguen sin demostrarse la elección del endpoint más lento de toda la API y la recuperación ante caída real del host. Una publicación no confirmada tampoco tiene reconciliación automática. No se ejecutó toda la suite del monorepo.
+Siguen sin demostrarse la elección del endpoint más lento de toda la API y la recuperación ante caída real del host. No se ejecutó toda la suite del monorepo.
+
+## Recuperación de publicaciones
+
+Las nuevas tareas se registran junto con una entrada persistente de outbox. El servicio `task-dispatcher` reintenta publicaciones no confirmadas cuando vuelven a estar disponibles Redis y la base de tareas. Una respuesta 503 con ID puede terminar en ejecución posterior; la entrega duplicada sigue siendo posible. La migración, operación y límites están descritos en el [README de la API](services/api/README.md#telemetry-report-worker).
+
+En Docker aislado se detuvo Redis, se comprobó el 503 y la entrada pendiente, y se reinició Redis: el dispatcher republicó el ID y un worker completó el reporte con resultado consultable. La migración y el registro también se comprobaron en PostgreSQL aislado. Las pruebas focalizadas del reporte y la cola finalizaron con 25 aprobadas.

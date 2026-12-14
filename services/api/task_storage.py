@@ -86,8 +86,15 @@ telemetry_tasks_table = Table(
         name="chk_async_report_lease",
     ),
 )
+telemetry_outbox_table = Table(
+    "async_telemetry_outbox",
+    task_metadata,
+    Column("task_id", Uuid, primary_key=True),
+    Column("created_at", DateTime(timezone=True), nullable=False),
+)
 Index("idx_async_tasks_purge_at", tasks_table.c.purge_at)
 Index("idx_async_dlq_purge_at", dead_letters_table.c.purge_at)
+Index("idx_async_telemetry_outbox_created_at", telemetry_outbox_table.c.created_at)
 
 
 @lru_cache(maxsize=1)
@@ -167,19 +174,23 @@ def register_telemetry_report(
         raise ValueError("start_utc must be before end_utc")
     target = engine if engine is not None else get_task_engine()
     with target.begin() as connection:
+        created_at = datetime.now(timezone.utc)
         connection.execute(
             insert(tasks_table).values(
                 task_id=task_id,
                 task_name="telemetry.report",
                 visibility="public",
                 owner_id=None,
-                created_at=datetime.now(timezone.utc),
+                created_at=created_at,
             )
         )
         connection.execute(
             insert(telemetry_tasks_table).values(
                 task_id=task_id, start_utc=start, end_utc=end, attempts=0
             )
+        )
+        connection.execute(
+            insert(telemetry_outbox_table).values(task_id=task_id, created_at=created_at)
         )
 
 
@@ -264,6 +275,11 @@ def purge_expired(*, now: datetime, engine: Optional[Engine] = None) -> tuple[in
             .values(result=None)
         )
         expired_tasks = select(tasks_table.c.task_id).where(tasks_table.c.purge_at <= cutoff)
+        connection.execute(
+            delete(telemetry_outbox_table).where(
+                telemetry_outbox_table.c.task_id.in_(expired_tasks)
+            )
+        )
         connection.execute(
             delete(telemetry_tasks_table).where(
                 telemetry_tasks_table.c.task_id.in_(expired_tasks)

@@ -9,7 +9,7 @@ from celery.exceptions import Retry
 from fastapi.testclient import TestClient
 from kombu.exceptions import OperationalError as BrokerError
 from sqlalchemy import create_engine, select, update
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.pool import StaticPool
 
 from services.api import task_storage
@@ -42,8 +42,10 @@ def queue_context(monkeypatch):
 
 
 def test_enqueue_sends_only_id_and_reports_unconfirmed_publish(queue_context):
-    client, engine, celery_app, _ = queue_context
-    with patch.object(celery_app, "send_task") as send:
+    client, engine, _, _ = queue_context
+    from services.api.task_dispatch import publisher
+
+    with patch.object(publisher, "send_task") as send:
         response = client.get(
             "/telemetry/report",
             params={"start_date": START.isoformat(), "end_date": END.isoformat()},
@@ -55,11 +57,14 @@ def test_enqueue_sends_only_id_and_reports_unconfirmed_publish(queue_context):
         "telemetry.generate_report", args=[task_id], task_id=task_id, retry=False
     )
 
-    with patch.object(celery_app, "send_task", side_effect=BrokerError("secret detail")):
+    with patch.object(publisher, "send_task", side_effect=BrokerError("secret detail")):
         failed = client.get("/telemetry/report")
     assert failed.status_code == 503
     assert "secret detail" not in failed.text
     assert task_storage.get_task(UUID(failed.json()["task_id"]), engine=engine) is not None
+    with engine.connect() as conn:
+        pending = conn.execute(select(task_storage.telemetry_outbox_table.c.task_id)).scalars().all()
+    assert pending == [UUID(failed.json()["task_id"])]
 
 
 def test_status_privacy_expiration_and_backend_mapping(queue_context):
@@ -176,3 +181,47 @@ def test_dlq_write_failure_rolls_back_completion(queue_context, monkeypatch):
     assert task_storage.get_task(task_id, engine=engine)["outcome"] is None
     with engine.connect() as conn:
         assert conn.execute(select(task_storage.dead_letters_table)).first() is None
+
+
+def test_outbox_registration_failure_rolls_back_task(queue_context):
+    _, engine, _, _ = queue_context
+    task_id = uuid4()
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "CREATE TRIGGER reject_outbox BEFORE INSERT ON async_telemetry_outbox "
+            "BEGIN SELECT RAISE(FAIL, 'synthetic'); END"
+        )
+    with pytest.raises(IntegrityError):
+        task_storage.register_telemetry_report(task_id, START, END, engine=engine)
+    assert task_storage.get_task(task_id, engine=engine) is None
+    with engine.connect() as conn:
+        assert conn.execute(select(task_storage.telemetry_tasks_table)).first() is None
+
+
+def test_unconfirmed_publication_is_recovered(queue_context):
+    client, engine, _, _ = queue_context
+    from services.api.task_dispatch import publisher, recover_pending
+
+    with patch.object(publisher, "send_task", side_effect=BrokerError("synthetic")):
+        response = client.get("/telemetry/report")
+    assert response.status_code == 503
+    task_id = UUID(response.json()["task_id"])
+    with engine.begin() as conn:
+        conn.execute(
+            update(task_storage.telemetry_outbox_table)
+            .where(task_storage.telemetry_outbox_table.c.task_id == task_id)
+            .values(created_at=datetime.now(timezone.utc) - timedelta(minutes=1))
+        )
+    with patch.object(publisher, "send_task", side_effect=BrokerError("synthetic")):
+        with pytest.raises(BrokerError):
+            recover_pending()
+    with engine.connect() as conn:
+        assert conn.execute(select(task_storage.telemetry_outbox_table)).first() is not None
+    with patch.object(publisher, "send_task") as send:
+        recover_pending()
+        recover_pending()
+    send.assert_called_once_with(
+        "telemetry.generate_report", args=[str(task_id)], task_id=str(task_id), retry=False
+    )
+    with engine.connect() as conn:
+        assert conn.execute(select(task_storage.telemetry_outbox_table)).first() is None

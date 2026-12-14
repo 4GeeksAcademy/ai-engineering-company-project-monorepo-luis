@@ -71,6 +71,24 @@ services:
     networks:
       - app-network
 
+  task-dispatcher:
+    profiles: ["queues"]
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+    command: ["python", "-m", "services.api.task_dispatch"]
+    restart: unless-stopped
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      TASK_DATABASE_URL: ${TASK_DATABASE_URL:-sqlite:////var/lib/nexova/tasks/tasks.db}
+    volumes:
+      - task-data:/var/lib/nexova/tasks
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - app-network
+
   flower:
     profiles: ["queues"]
     build:

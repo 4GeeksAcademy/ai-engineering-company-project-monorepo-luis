@@ -217,15 +217,10 @@ def enqueue_telemetry_report(
 
     from kombu.exceptions import OperationalError as BrokerError
     from redis.exceptions import RedisError
-    from services.celery_app import app
+    from services.api.task_dispatch import publish
 
     try:
-        app.send_task(
-            "telemetry.generate_report",
-            args=[str(task_id)],
-            task_id=str(task_id),
-            retry=False,
-        )
+        publish(task_id)
     except (BrokerError, RedisError, OSError) as exc:
         logger.error("task_id=%s state=enqueue_unconfirmed error=%s", task_id, type(exc).__name__)
         return JSONResponse(
