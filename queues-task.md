@@ -238,3 +238,23 @@ Transcurrieron aproximadamente 317 segundos entre el inicio del primer y el segu
 En Windows se ejecutó `pytest -q --tb=short --maxfail=2 services\api\tests` sobre una copia temporal del commit y un PostgreSQL desechable: **367 pruebas aprobadas, dos omitidas y un error de preparación**. La URL de la integración PostgreSQL seleccionó `psycopg`, que no estaba instalado; al ejecutar únicamente esa prueba con `postgresql+psycopg2`, el driver declarado por el proyecto, **pasó**. No se repitió la suite completa, por lo que no se afirma una ejecución completa sin errores.
 
 Las omisiones corresponden a una prueba que requiere `pass_fds` no disponible en Windows y a la comprobación del ejecutable `promote-admin`, cuya búsqueda en Windows no encontró el ejecutable instalado. Además, Prefect emitió un error de logging al cerrar su servidor temporal. Esta validación cubre la suite de la API, no todas las suites del monorepo.
+
+## Comparación ampliada de candidatos
+
+Se amplió `scripts/benchmark_async_candidates.py` para comparar seis operaciones en una misma ejecución, con datos sintéticos aislados y sin servicios externos. La medición usa `TestClient` en proceso, Python 3.13.2 en Windows 11, un calentamiento y cinco solicitudes secuenciales por caso. Incluye la lectura y validación de la respuesta JSON; en las filas de caché fría se vacía la caché antes de cada muestra.
+
+| Operación | Entrada o datos sintéticos | Mínimo | Mediana | Máximo |
+|---|---:|---:|---:|---:|
+| `POST /api/incidents/analyze` | CSV de 50.000 filas, 5.200.101 bytes | 281,64 ms | 328,49 ms | 509,59 ms |
+| `GET /telemetry/report/sync`, caché fría | 50.000 eventos | 633,40 ms | 755,89 ms | 829,78 ms |
+| `GET /telemetry/report/sync`, caché caliente | Los mismos 50.000 eventos | 1,41 ms | 1,56 ms | 1,76 ms |
+| `GET /api/incidents/summary`, caché fría | 5.000 incidentes | 25,26 ms | 26,18 ms | 30,07 ms |
+| `GET /api/incidents` | 5.000 incidentes; respuesta de 1.003.894 bytes | 105,97 ms | 108,48 ms | 116,60 ms |
+| `GET /inventory/products`, caché fría | 300 productos y 10.000 movimientos | 16,64 ms | 17,36 ms | 18,03 ms |
+| `GET /inventory/orders` | 10.000 movimientos; respuesta de 2.566.771 bytes | 241,60 ms | 362,70 ms | 403,83 ms |
+
+El reporte sin caché tuvo la mayor mediana entre estos candidatos y volúmenes, lo que refuerza su selección para ejecución asíncrona. No demuestra que sea el endpoint más lento de toda la API: faltan otras operaciones, los volúmenes no son equivalentes, no se midieron cargas ni tráfico reales y SQLite en memoria no representa PostgreSQL ni la red de producción. Reproducir con:
+
+```powershell
+services\api\.venv\Scripts\python.exe -m scripts.benchmark_async_candidates
+```
