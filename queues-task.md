@@ -232,3 +232,9 @@ En Docker aislado se detuvo Redis, se comprobó el 503 y la entrada pendiente, y
 En un entorno Docker aislado se bloqueó un reporte en PostgreSQL y se terminó el contenedor del worker con `SIGKILL` durante el primer intento. Se conservó Redis y el volumen compartido de tareas, se liberó el bloqueo y se reinició el mismo worker. La tarea `779a9766-b2e9-46c6-844d-da9bcc859c19` se reentregó con el mismo ID y finalizó correctamente en el segundo intento, sin entrada pendiente en el outbox ni registro en la DLQ. Redis mostró `SUCCESS` y la API devolvió el resultado.
 
 Transcurrieron aproximadamente 317 segundos entre el inicio del primer y el segundo intento, con el timeout de visibilidad de Redis configurado en 300 segundos. La contraseña sintética no apareció en los logs del worker. La prueba simula la pérdida del proceso, no demuestra recuperación ante caída real del host ni garantiza la persistencia de escrituras recientes de Redis.
+
+## Suite ampliada de la API
+
+En Windows se ejecutó `pytest -q --tb=short --maxfail=2 services\api\tests` sobre una copia temporal del commit y un PostgreSQL desechable: **367 pruebas aprobadas, dos omitidas y un error de preparación**. La URL de la integración PostgreSQL seleccionó `psycopg`, que no estaba instalado; al ejecutar únicamente esa prueba con `postgresql+psycopg2`, el driver declarado por el proyecto, **pasó**. No se repitió la suite completa, por lo que no se afirma una ejecución completa sin errores.
+
+Las omisiones corresponden a una prueba que requiere `pass_fds` no disponible en Windows y a la comprobación del ejecutable `promote-admin`, cuya búsqueda en Windows no encontró el ejecutable instalado. Además, Prefect emitió un error de logging al cerrar su servidor temporal. Esta validación cubre la suite de la API, no todas las suites del monorepo.
