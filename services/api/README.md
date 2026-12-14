@@ -567,6 +567,9 @@ writing the result twice. Late acknowledgement and Redis redelivery allow a
 lost worker to be recovered; the 110-second lease and 300-second broker
 visibility timeout can delay recovery. If persistence itself is unavailable
 after retries, inspect the logged storage failure: a DLQ record is not assured.
+In an isolated Docker test, killing the worker during a blocked report led to
+successful redelivery of the same task on attempt 2, approximately 317 seconds
+after attempt 1 started. This is not a host-failure or Redis durability test.
 
 ### Monitoring and recovery
 

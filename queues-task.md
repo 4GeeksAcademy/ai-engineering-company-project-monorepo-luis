@@ -226,3 +226,9 @@ Siguen sin demostrarse la elección del endpoint más lento de toda la API y la 
 Las nuevas tareas se registran junto con una entrada persistente de outbox. El servicio `task-dispatcher` reintenta publicaciones no confirmadas cuando vuelven a estar disponibles Redis y la base de tareas. Una respuesta 503 con ID puede terminar en ejecución posterior; la entrega duplicada sigue siendo posible. La migración, operación y límites están descritos en el [README de la API](services/api/README.md#telemetry-report-worker).
 
 En Docker aislado se detuvo Redis, se comprobó el 503 y la entrada pendiente, y se reinició Redis: el dispatcher republicó el ID y un worker completó el reporte con resultado consultable. La migración y el registro también se comprobaron en PostgreSQL aislado. Las pruebas focalizadas del reporte y la cola finalizaron con 25 aprobadas.
+
+## Recuperación tras caída del worker
+
+En un entorno Docker aislado se bloqueó un reporte en PostgreSQL y se terminó el contenedor del worker con `SIGKILL` durante el primer intento. Se conservó Redis y el volumen compartido de tareas, se liberó el bloqueo y se reinició el mismo worker. La tarea `779a9766-b2e9-46c6-844d-da9bcc859c19` se reentregó con el mismo ID y finalizó correctamente en el segundo intento, sin entrada pendiente en el outbox ni registro en la DLQ. Redis mostró `SUCCESS` y la API devolvió el resultado.
+
+Transcurrieron aproximadamente 317 segundos entre el inicio del primer y el segundo intento, con el timeout de visibilidad de Redis configurado en 300 segundos. La contraseña sintética no apareció en los logs del worker. La prueba simula la pérdida del proceso, no demuestra recuperación ante caída real del host ni garantiza la persistencia de escrituras recientes de Redis.
