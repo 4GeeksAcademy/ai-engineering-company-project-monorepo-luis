@@ -48,7 +48,7 @@ Cliente → FastAPI (productor) → Redis (broker) → Worker Celery → resulta
 - [ ] Configurar `max_retries=3` y backoff exponencial, con demora creciente entre intentos; no reintentar de inmediato ni reintentar indefinidamente errores permanentes.
 - [ ] Definir timeouts de tarea y de dependencias. Configurar confirmación de mensaje después del éxito según la semántica de Celery elegida; explicar qué ocurre ante caída de worker y posible entrega duplicada.
 - [ ] Hacer la operación idempotente o proteger efectos laterales frente a redelivery/reintentos. El cliente puede recibir mensajes duplicados en sistemas distribuidos.
-- [ ] Mantener los mensajes ligeros: IDs/referencias y parámetros mínimos validados, nunca el archivo/lote/payload voluminoso.
+- [x] Mantener los mensajes ligeros: IDs/referencias y parámetros mínimos validados, nunca el archivo/lote/payload voluminoso.
 
 ### 3. Entrada de datos y ciclo de vida
 
@@ -64,21 +64,21 @@ Cliente → FastAPI (productor) → Redis (broker) → Worker Celery → resulta
 - [ ] Exponer estados reflejando Celery: `pending`, `started`, `success`, `failure`. Mapear explícitamente estados internos como `RETRY`/`RECEIVED` al contrato público y documentar ese mapeo.
 - [ ] Restringir resultados/IDs según la autenticación y privacidad del endpoint original; no permitir que consultar un ID revele el resultado de otro usuario si el recurso es privado.
 - [ ] Manejar Redis no disponible, ID desconocido y resultado expirado con respuestas claras y consistentes; no filtrar stack traces, credenciales ni argumentos del job.
-- [ ] El endpoint de encolado debe responder en menos de 200 ms bajo las condiciones de la prueba, independientemente del tiempo de ejecución de la tarea.
+- [x] El endpoint de encolado debe responder en menos de 200 ms bajo las condiciones de la prueba, independientemente del tiempo de ejecución de la tarea.
 
 ### 5. Dead Letter Queue y persistencia
 
 - [ ] Tras superar tres reintentos, registrar el fallo en una DLQ persistente con, como mínimo, `task_id`, número de intento, mensaje de error y timestamp.
 - [ ] Elegir/justificar una tabla o almacenamiento durable compatible con la arquitectura existente. Mantener la DLQ separada de `pipeline_runs` y de los eventos de telemetría.
-- [ ] Especificar el número total de ejecuciones intentadas sin ambigüedad: Celery `max_retries=3` normalmente significa hasta tres reintentos además del intento inicial; demostrar en prueba que el registro refleja el intento terminal esperado.
+- [x] Especificar el número total de ejecuciones intentadas sin ambigüedad: Celery `max_retries=3` normalmente significa hasta tres reintentos además del intento inicial; demostrar en prueba que el registro refleja el intento terminal esperado.
 - [ ] Evitar guardar secretos, tokens, contenido crudo o datos personales innecesarios en `error_message`; sanear errores externos sin perder diagnóstico útil.
-- [ ] Probar fallo de escritura en DLQ y documentar cómo se detecta; no declarar que el fallo quedó registrado si la persistencia también falla.
+- [x] Probar fallo de escritura en DLQ y documentar cómo se detecta; no declarar que el fallo quedó registrado si la persistencia también falla.
 
 ### 6. Worker y operación
 
 - [ ] Ejecutar el worker como proceso/servicio Docker separado de FastAPI. La API no debe arrancar workers en lifespan, thread ni background task local.
 - [ ] Documentar cómo levantar, observar y detener API, broker, worker y Flower, además de cómo reiniciar tras un fallo.
-- [ ] Comprobar que detener FastAPI no detiene el worker y que mensajes pendientes permanecen disponibles en Redis con la configuración documentada.
+- [x] Comprobar que detener FastAPI no detiene el worker y que mensajes pendientes permanecen disponibles en Redis con la configuración documentada.
 - [ ] Mantener controles de concurrencia/timeouts para que trabajos bloqueados no agoten todos los workers.
 
 ### 7. Logs y monitoreo
@@ -91,23 +91,23 @@ Cliente → FastAPI (productor) → Redis (broker) → Worker Celery → resulta
 ### 8. Pruebas y documentación
 
 - [ ] Añadir pruebas de la app Celery, endpoints, reintentos/backoff, DLQ y serialización de mensajes. Usar Redis local de test o sustitutos controlados para unit tests; no usar producción.
-- [ ] Probar integración con Docker Compose: Redis disponible, API enqueue, worker procesa, consulta muestra estados y Flower observa.
-- [ ] Medir el tiempo HTTP de enqueue y demostrar menos de 200 ms con tarea artificialmente lenta.
-- [ ] Demostrar reintentos con fallos controlados, backoff no inmediato y registro en DLQ tras agotar intentos.
-- [ ] Demostrar que el payload en broker contiene solo el identificador/referencia, no datos voluminosos.
+- [x] Probar integración con Docker Compose: Redis disponible, API enqueue, worker procesa, consulta muestra estados y Flower observa.
+- [x] Medir el tiempo HTTP de enqueue y demostrar menos de 200 ms con tarea artificialmente lenta.
+- [x] Demostrar reintentos con fallos controlados, backoff no inmediato y registro en DLQ tras agotar intentos.
+- [x] Demostrar que el payload en broker contiene solo el identificador/referencia, no datos voluminosos.
 - [ ] Actualizar el README de API/servicio y documentación raíz del monorepo con arquitectura, variables, comandos, operación, límites y evidencias.
 - [ ] No modificar tareas/proyectos anteriores fuera de lo necesario; conservar sus tests y contratos.
 
 ## Qué vamos a evaluar
 
-- [ ] Redis corre en Docker y los workers se conectan al mismo broker sin errores de configuración.
-- [ ] El endpoint modificado devuelve `202 Accepted` con `task_id` en menos de 200 ms, incluso si el trabajo tarda mucho más.
-- [ ] `GET /tasks/{task_id}` devuelve el estado correcto en cada fase del ciclo de vida y el resultado cuando está disponible.
-- [ ] Los reintentos automáticos usan backoff y no se ejecutan inmediatamente después de fallar.
-- [ ] Después de tres fallos consecutivos/reintentos agotados, la tarea aparece en la DLQ con `task_id`, número de intento y mensaje de error registrados en base de datos.
-- [ ] El worker es un proceso separado: detener FastAPI no detiene el worker ni elimina los mensajes en cola.
-- [ ] Los mensajes contienen solo IDs/referencias, no archivos, datos voluminosos ni resultados completos.
-- [ ] Flower muestra al menos una tarea completada y una fallida/en DLQ durante la demostración.
+- [x] Redis corre en Docker y los workers se conectan al mismo broker sin errores de configuración.
+- [x] El endpoint modificado devuelve `202 Accepted` con `task_id` en menos de 200 ms, incluso si el trabajo tarda mucho más.
+- [x] `GET /tasks/{task_id}` devuelve el estado correcto en cada fase del ciclo de vida y el resultado cuando está disponible.
+- [x] Los reintentos automáticos usan backoff y no se ejecutan inmediatamente después de fallar.
+- [x] Después de tres fallos consecutivos/reintentos agotados, la tarea aparece en la DLQ con `task_id`, número de intento y mensaje de error registrados en base de datos.
+- [x] El worker es un proceso separado: detener FastAPI no detiene el worker ni elimina los mensajes en cola.
+- [x] Los mensajes contienen solo IDs/referencias, no archivos, datos voluminosos ni resultados completos.
+- [x] Flower muestra al menos una tarea completada y una fallida/en DLQ durante la demostración.
 - [ ] Redis, API, worker y Flower usan configuración común, documentada y libre de secretos versionados.
 - [ ] Las pruebas acreditan la operación elegida, manejo de fallos, duración, idempotencia/redelivery y persistencia de DLQ.
 
@@ -197,3 +197,26 @@ En Compose aislado se verificó el flujo hasta obtener un informe, los estados y
 Cada intento registra resultado y duración, además de eventos separados de inicio, reintento, fallo y DLQ. El [README de la API](services/api/README.md#monitoring-and-recovery) documenta Flower, inspección de la DLQ, memoria de Redis, recuperación y límites de confidencialidad.
 
 En Compose aislado se observó en Flower una tarea exitosa y otra fallida; la segunda se confirmó separadamente en la DLQ con cuatro intentos. Los logs reflejaron las esperas de 2, 4 y 8 segundos y no contenían la contraseña sintética de PostgreSQL. Flower no sustituye la consulta a la DLQ y su historial no persiste tras reinicio. La captura de entrega y la validación final siguen pendientes de la etapa 6.
+
+## Etapa 6: pruebas y evidencia
+
+Las pruebas focalizadas del reporte síncrono y de tareas asíncronas finalizaron con **23 aprobadas** y una advertencia de deprecación de Starlette/httpx:
+
+```powershell
+services\api\.venv\Scripts\python.exe -m pytest -q services\api\tests\test_async_telemetry.py services\api\tests\test_telemetry_report.py
+```
+
+En Compose aislado, el mensaje pendiente en Redis contenía únicamente el ID y el worker lo procesó con la API detenida. Otra petición respondió `202` en 169,57 ms mientras un bloqueo PostgreSQL mantuvo la tarea activa más de dos segundos; después devolvió el resultado. Es una medición local, no una garantía de latencia de producción.
+
+Al detener PostgreSQL, la tarea `0840174c-0d41-4769-b241-5cd11b21a40d` agotó cuatro ejecuciones y quedó registrada en la DLQ. Fragmento de los logs del worker:
+
+```text
+task_id=0840174c-0d41-4769-b241-5cd11b21a40d attempt=1 state=retry delay=2 error=OperationalError
+task_id=0840174c-0d41-4769-b241-5cd11b21a40d attempt=2 state=retry delay=4 error=OperationalError
+task_id=0840174c-0d41-4769-b241-5cd11b21a40d attempt=3 state=retry delay=8 error=OperationalError
+task_id=0840174c-0d41-4769-b241-5cd11b21a40d attempt=4 state=dlq
+```
+
+La [captura de Flower](flower-stage6.png) muestra esa tarea fallida y tareas exitosas; la DLQ se consultó por separado. Los logs revisados no contenían la contraseña sintética usada en la prueba. El fallo de escritura de la DLQ se comprobó mediante un trigger SQLite: la transacción revierte y se informa el error, sin afirmar que el fallo haya quedado persistido.
+
+Siguen sin demostrarse la elección del endpoint más lento de toda la API y la recuperación ante caída real del host. Una publicación no confirmada tampoco tiene reconciliación automática. No se ejecutó toda la suite del monorepo.
