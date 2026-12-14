@@ -179,3 +179,9 @@ La API y el worker comparten un registro independiente de tareas y una tabla de 
 Los resultados de Celery caducan a las 24 horas. Los registros terminales y la DLQ se conservan 30 días y se eliminan mediante una limpieza programada por el operador; sin esa ejecución pueden permanecer más tiempo. Los registros sin finalizar requieren seguimiento separado. Los comandos, permisos, visibilidad y límites están en [el README de la API](services/api/README.md#task-storage-and-retention).
 
 Se verificaron SQLite compartido entre contenedores y tras reiniciar el worker, la migración y operaciones en PostgreSQL aislado, la expiración real de Redis y la reversión de la transacción si falla la escritura de DLQ. La integración con tareas reales, saneamiento de errores y autorización de consultas se implementará en las siguientes etapas.
+
+## Etapa 3: ejecución del reporte
+
+El worker ejecuta el generador existente de telemetría usando un ID como único argumento. El rango y el resultado agregado se guardan en la base de tareas; el resultado deja de ser consultable a las 24 horas y su limpieza física depende del proceso programado. La API todavía no encola trabajos: eso corresponde a la etapa 4.
+
+Se acordaron cuatro ejecuciones como máximo (inicial y tres reintentos), esperas de 2, 4 y 8 segundos y límites de 70/90 segundos. Se comprobó un reporte sintético, una entrega repetida, recuperación de una reserva expirada, reintentos con PostgreSQL detenido, la DLQ tras el cuarto intento y el fallo explícito con rollback cuando la DLQ no puede escribirse. La caída real del host y la integración HTTP quedan pendientes de validación posterior.

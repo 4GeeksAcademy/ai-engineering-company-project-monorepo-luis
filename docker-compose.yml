@@ -61,6 +61,8 @@ services:
     environment:
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
       TASK_DATABASE_URL: ${TASK_DATABASE_URL:-sqlite:////var/lib/nexova/tasks/tasks.db}
+      SUPABASE_DB_URL: ${SUPABASE_DB_URL:-}
+      DATABASE_URL: ${DATABASE_URL:-}
     volumes:
       - task-data:/var/lib/nexova/tasks
     depends_on:

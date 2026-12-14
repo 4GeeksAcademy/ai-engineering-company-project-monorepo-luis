@@ -470,8 +470,8 @@ does not delete volumes. Persistence does not guarantee that every recent
 write survives a host failure. Rebuild worker and Flower after changing
 their Python code or dependencies.
 
-The storage foundation is present, but no application task, retry policy,
-DLQ integration, or asynchronous endpoint has been implemented yet.
+The worker can generate telemetry reports asynchronously. The HTTP endpoint
+is still synchronous; enqueuing and task-status endpoints are a later stage.
 
 ### Task storage and retention
 
@@ -485,25 +485,30 @@ docker compose --profile queues exec worker python -m services.api.task_storage 
 
 For deployments or workers on different hosts, configure a shared PostgreSQL
 `TASK_DATABASE_URL` instead; do not use a local SQLite volume across hosts.
-Apply [migration 004](migrations/004_async_tasks.sql) to that database before
-starting task processing. It enables row-level security: configure an
+Apply [migration 004](migrations/004_async_tasks.sql) followed by
+[migration 005](migrations/005_async_telemetry_reports.sql) to that database
+before starting task processing. They enable row-level security: configure an
 appropriately privileged service role and policies, and do not grant anonymous
 access. Do not commit credentials. SQLite initialization deliberately refuses
 to create PostgreSQL tables; migration and access control are operator tasks.
 
-The registry records the task ID, name, visibility and optional owner, but not
-the request payload or result. Public tasks have no owner; private tasks require
+The registry records the task ID, name, visibility and optional owner. Report
+date ranges and aggregated results are stored separately in
+`async_telemetry_reports`; broker messages and Celery results contain only the
+task ID. Public tasks have no owner; private tasks require
 an owner. These fields do not themselves authorize access: a future task
 endpoint must enforce them. The current telemetry report is public and does
 not require shared upload storage.
 
-Celery result keys expire after 24 hours. Terminal registry records and DLQ
+Celery result keys expire after 24 hours. Report results are no longer returned
+after 24 hours, and the cleanup command removes their stored contents. Terminal registry records and DLQ
 entries become eligible for removal 30 days after completion. Until removal,
 the registry can distinguish an expired result from an unknown ID; afterward,
 the ID is unknown. Unfinished records have no automatic expiry and require
 operational monitoring. The caller must pass a sanitized, non-sensitive error
-message to `finish_task`; a terminal failure and its DLQ record are committed
-together, and database failures are propagated.
+message to `finish_task`; report failures and their DLQ records are also committed
+together. Database failures are propagated and logged without claiming that
+the DLQ write succeeded.
 
 Run the cleanup command against the same database using an operator-managed
 schedule, for example daily:
@@ -512,9 +517,34 @@ schedule, for example daily:
 docker compose --profile queues exec worker python -m services.api.task_storage purge-expired
 ```
 
-No scheduler is started by this project. Records can remain beyond 30 days
-until the scheduled cleanup succeeds; monitor its exit status and retry failures.
+No scheduler is started by this project. Expired report contents and records
+can remain physically stored until the scheduled cleanup succeeds; monitor its
+exit status and retry failures.
 Stopping services does not remove the task volume.
+
+### Telemetry report worker
+
+The worker reads telemetry from `SUPABASE_DB_URL` or `DATABASE_URL`, independently
+of `TASK_DATABASE_URL`. Provide the appropriate PostgreSQL URL to the Compose
+environment without committing credentials. SQLite task storage must be
+initialized again after this stage to create the new report table.
+
+The future producer must first call `register_telemetry_report` with normalized
+UTC dates, then enqueue `telemetry.generate_report` with the registered UUID
+both as the Celery task ID and its only argument. The task calls the existing
+report builder and persists the aggregated output; it does not change the
+existing synchronous endpoint or its cache.
+
+An execution has a 70-second soft limit and a 90-second hard limit; PostgreSQL
+connections time out after 5 seconds and statements after 60 seconds. Redis
+connection and socket timeouts are 5 seconds. Transient
+database errors and soft timeouts are retried after 2, 4 and 8 seconds, for at
+most four executions. Permanent processing errors fail without those retries.
+A task lease and conditional completion prevent duplicate deliveries from
+writing the result twice. Late acknowledgement and Redis redelivery allow a
+lost worker to be recovered; the 110-second lease and 300-second broker
+visibility timeout can delay recovery. If persistence itself is unavailable
+after retries, inspect the logged storage failure: a DLQ record is not assured.
 
 ## AUTH-01: authentication delivery plan
 

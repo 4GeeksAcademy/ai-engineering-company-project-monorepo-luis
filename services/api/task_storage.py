@@ -6,7 +6,7 @@ import argparse
 import os
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from typing import Optional
+from typing import Any, Optional
 from uuid import UUID
 
 from sqlalchemy import (
@@ -15,6 +15,7 @@ from sqlalchemy import (
     DateTime,
     Index,
     Integer,
+    JSON,
     MetaData,
     String,
     Table,
@@ -67,6 +68,24 @@ dead_letters_table = Table(
     CheckConstraint("attempt_number > 0", name="chk_async_dlq_attempt"),
     CheckConstraint("purge_at > failed_at", name="chk_async_dlq_retention"),
 )
+telemetry_tasks_table = Table(
+    "async_telemetry_reports",
+    task_metadata,
+    Column("task_id", Uuid, primary_key=True),
+    Column("start_utc", DateTime(timezone=True), nullable=False),
+    Column("end_utc", DateTime(timezone=True), nullable=False),
+    Column("attempts", Integer, nullable=False, default=0),
+    Column("lease_token", Uuid, nullable=True),
+    Column("lease_until", DateTime(timezone=True), nullable=True),
+    Column("result", JSON(none_as_null=True), nullable=True),
+    CheckConstraint("end_utc > start_utc", name="chk_async_report_range"),
+    CheckConstraint("attempts >= 0 AND attempts <= 4", name="chk_async_report_attempts"),
+    CheckConstraint(
+        "(lease_token IS NULL AND lease_until IS NULL) OR "
+        "(lease_token IS NOT NULL AND lease_until IS NOT NULL)",
+        name="chk_async_report_lease",
+    ),
+)
 Index("idx_async_tasks_purge_at", tasks_table.c.purge_at)
 Index("idx_async_dlq_purge_at", dead_letters_table.c.purge_at)
 
@@ -87,6 +106,10 @@ def get_task_engine() -> Engine:
         raise ValueError("TASK_DATABASE_URL must use SQLite or PostgreSQL")
     if url.drivername == "postgresql":
         url = url.set(drivername="postgresql+psycopg2")
+    if url.drivername == "postgresql+psycopg2":
+        return create_engine(
+            url, connect_args={"connect_timeout": 5, "options": "-c statement_timeout=60000"}
+        )
     return create_engine(url)
 
 
@@ -131,12 +154,57 @@ def register_task(
         )
 
 
+def register_telemetry_report(
+    task_id: UUID,
+    start_utc: datetime,
+    end_utc: datetime,
+    *,
+    engine: Optional[Engine] = None,
+) -> None:
+    start = _utc(start_utc)
+    end = _utc(end_utc)
+    if start >= end:
+        raise ValueError("start_utc must be before end_utc")
+    target = engine if engine is not None else get_task_engine()
+    with target.begin() as connection:
+        connection.execute(
+            insert(tasks_table).values(
+                task_id=task_id,
+                task_name="telemetry.report",
+                visibility="public",
+                owner_id=None,
+                created_at=datetime.now(timezone.utc),
+            )
+        )
+        connection.execute(
+            insert(telemetry_tasks_table).values(
+                task_id=task_id, start_utc=start, end_utc=end, attempts=0
+            )
+        )
+
+
 def get_task(task_id: UUID, *, engine: Optional[Engine] = None) -> Optional[RowMapping]:
     target = engine if engine is not None else get_task_engine()
     with target.connect() as connection:
         return connection.execute(
             select(tasks_table).where(tasks_table.c.task_id == task_id)
         ).mappings().one_or_none()
+
+
+def get_telemetry_result(
+    task_id: UUID, *, now: datetime, engine: Optional[Engine] = None
+) -> Optional[dict[str, Any]]:
+    target = engine if engine is not None else get_task_engine()
+    with target.connect() as connection:
+        return connection.execute(
+            select(telemetry_tasks_table.c.result)
+            .join(tasks_table, telemetry_tasks_table.c.task_id == tasks_table.c.task_id)
+            .where(
+                tasks_table.c.task_id == task_id,
+                tasks_table.c.outcome == "success",
+                tasks_table.c.result_expires_at > _utc(now),
+            )
+        ).scalar_one_or_none()
 
 
 def finish_task(
@@ -187,6 +255,20 @@ def purge_expired(*, now: datetime, engine: Optional[Engine] = None) -> tuple[in
     cutoff = _utc(now)
     target = engine if engine is not None else get_task_engine()
     with target.begin() as connection:
+        expired_results = select(tasks_table.c.task_id).where(
+            tasks_table.c.result_expires_at <= cutoff
+        )
+        connection.execute(
+            update(telemetry_tasks_table)
+            .where(telemetry_tasks_table.c.task_id.in_(expired_results))
+            .values(result=None)
+        )
+        expired_tasks = select(tasks_table.c.task_id).where(tasks_table.c.purge_at <= cutoff)
+        connection.execute(
+            delete(telemetry_tasks_table).where(
+                telemetry_tasks_table.c.task_id.in_(expired_tasks)
+            )
+        )
         dlq = connection.execute(
             delete(dead_letters_table).where(dead_letters_table.c.purge_at <= cutoff)
         ).rowcount
