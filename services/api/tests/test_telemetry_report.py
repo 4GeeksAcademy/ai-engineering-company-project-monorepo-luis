@@ -348,7 +348,7 @@ def test_build_telemetry_report_serializability(test_engine):
 # =====================================================================
 
 def test_get_report_defaults(test_client):
-    response = test_client.get("/telemetry/report")
+    response = test_client.get("/telemetry/report/sync")
     assert response.status_code == 200
     data = response.json()
     assert "period" in data
@@ -369,7 +369,7 @@ def test_get_report_custom_dates(test_client, test_engine):
     )
 
     response = test_client.get(
-        "/telemetry/report",
+        "/telemetry/report/sync",
         params={
             "start_date": "2026-11-01T00:00:00Z",
             "end_date": "2026-11-05T00:00:00Z",
@@ -421,18 +421,18 @@ def test_get_report_cache_behavior(test_client, test_engine):
         }
 
         # 1st request -> Cache MISS, builds report
-        r1 = test_client.get(f"/telemetry/report?start_date={start}&end_date={end}")
+        r1 = test_client.get(f"/telemetry/report/sync?start_date={start}&end_date={end}")
         assert r1.status_code == 200
         assert mock_build.call_count == 1
 
         # 2nd request with same parameters -> Cache HIT, factory not called again
-        r2 = test_client.get(f"/telemetry/report?start_date={start}&end_date={end}")
+        r2 = test_client.get(f"/telemetry/report/sync?start_date={start}&end_date={end}")
         assert r2.status_code == 200
         assert mock_build.call_count == 1
 
         # Request with different parameters -> Cache MISS, invokes factory
         different_end = "2026-11-06T00:00:00Z"
-        r3 = test_client.get(f"/telemetry/report?start_date={start}&end_date={different_end}")
+        r3 = test_client.get(f"/telemetry/report/sync?start_date={start}&end_date={different_end}")
         assert r3.status_code == 200
         assert mock_build.call_count == 2
 
@@ -455,7 +455,7 @@ def test_get_report_privacy_no_pii_leaks(test_client, test_engine):
     ]
     store_telemetry_events(rows, engine=test_engine)
 
-    response = test_client.get("/telemetry/report")
+    response = test_client.get("/telemetry/report/sync")
     assert response.status_code == 200
     body_text = response.text
 

@@ -99,7 +99,7 @@ def main():
                         raise RuntimeError("Unexpected incident analysis result")
 
                 def report_request():
-                    response = client.get("/telemetry/report", params=params)
+                    response = client.get("/telemetry/report/sync", params=params)
                     response.raise_for_status()
                     counts = response.json()["metrics"]["events_per_day"]
                     if sum(item["count"] for item in counts) != ROWS:

@@ -1,5 +1,7 @@
 """Nexova central operations backend API."""
 
+import logging
+import os
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -7,6 +9,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 # Ensure monorepo root is on sys.path
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -22,12 +25,14 @@ from services.api.routers.inventory import router as inventory_router
 from services.api.routers.profiles import router as profiles_router
 from services.api.routers.suppliers import router as suppliers_router
 from services.api.routers.telemetry import router as telemetry_router
+from services.api.routers.tasks import router as tasks_router
 from services.api.routers.users import router as users_router
 from services.reporting.router import router as reporting_router
 from services.api.security import load_jwt_settings
 from services.api.telemetry import load_telemetry_endpoint
 
 _NO_PREVIOUS_JWT_SETTINGS = object()
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -46,6 +51,16 @@ async def lifespan(application: FastAPI):
     application.state.inventory_facts = inventory_facts
     try:
         init_db()
+        if os.environ.get("REDIS_URL", "").strip():
+            from services.celery_app import app as celery_app
+            from services.api.task_storage import get_task_engine
+
+            _ = celery_app.amqp, celery_app.producer_pool, celery_app.backend
+            if os.environ.get("TASK_DATABASE_URL", "").strip():
+                try:
+                    get_task_engine()
+                except (SQLAlchemyError, ValueError, RuntimeError) as exc:
+                    logger.error("Task storage configuration invalid: %s", type(exc).__name__)
         yield
     finally:
         if previous_settings is _NO_PREVIOUS_JWT_SETTINGS:
@@ -83,6 +98,7 @@ app.include_router(users_router)
 app.include_router(profiles_router)
 app.include_router(inventory_router)
 app.include_router(telemetry_router)
+app.include_router(tasks_router)
 app.include_router(reporting_router)
 
 

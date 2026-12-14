@@ -139,15 +139,15 @@ uv run --locked --project services\api python -m pytest services\api\tests\test_
 
 ## Application Telemetry — Technical Report (`GET /telemetry/report`)
 
-Provides an operational and technical metrics pipeline in Python/Pandas exposed via `GET /telemetry/report` for engineering analysis (no business/conversion KPIs).
+Provides an operational and technical metrics pipeline in Python/Pandas for engineering analysis (no business/conversion KPIs). `GET /telemetry/report` enqueues the report; the previous synchronous behavior is available at `GET /telemetry/report/sync`.
 
 ### Architecture and Pipeline Design
-- **Separation of Concerns:** Data aggregation logic is completely isolated in `services/telemetry/analysis.py`. The endpoint handler in `services/api/routers/telemetry.py` only handles date resolution, caching, and response serialization.
+- **Separation of Concerns:** Data aggregation logic is isolated in `services/telemetry/analysis.py`. The asynchronous endpoint validates and enqueues; the worker generates the report.
 - **Strict Query Order:**
   `cargar (SQL) -> refinar (Pandas) -> convertir tipos -> agrupar -> agregar -> servir`
 - **SQL Push-Down:** Boundary filters (`timestamp >= start_date AND timestamp < end_date` in UTC) and `event_type` filters (`=` or `IN (...)`) are performed strictly in SQL. Only required columns (`timestamp`, `event_type`, `level`, `tags`, `value`) are loaded into memory.
 - **Pandas Vectorization:** Aggregations (`groupby`, `size`, `sum`, `mean`) use vectorized operations without procedural loops. Timestamps are converted via `pd.to_datetime(..., utc=True)` before grouping.
-- **In-Memory Cache (60s TTL):** Reuses `services/api/response_cache.py` (`TTLResponseCache`) with thread-safe `RLock`. Cache keys are normalized to ISO UTC date ranges.
+- **In-Memory Cache (60s TTL):** The synchronous compatibility endpoint reuses `services/api/response_cache.py` (`TTLResponseCache`). The asynchronous endpoint does not use this process-local cache.
 - **Privacy & Safety:** Zero PII, secrets, `userId`, `sessionId`, or raw payloads. Zero division-by-zero errors (handled as `null`). Returns clean JSON-serializable primitives (no `NaN` or `Infinity`).
 
 ### Technical Metrics Catalog
@@ -157,13 +157,13 @@ Provides an operational and technical metrics pipeline in Python/Pandas exposed 
 4. **`auth_failure_rate`**: Daily access failure ratio: `login_failed / (login_failed + login_succeeded)`. Query executes via single SQL `IN ('auth_login_failed', 'auth_login_succeeded')`.
 
 ### Endpoint Contract
-- **Method & Route:** `GET /telemetry/report`
+- **Method & Route:** `GET /telemetry/report` returns HTTP `202` with `{"task_id":"..."}`. Poll `GET /tasks/{task_id}` for the result.
 - **Query Parameters:**
   - `start_date` (optional): ISO 8601 with timezone (e.g. `2026-11-16T00:00:00Z`).
   - `end_date` (optional): ISO 8601 with timezone.
   - **Defaults:** If omitted, defaults to the last 7 days UTC window ending at `now`.
   - **Validation:** Both dates must be provided for custom ranges; invalid ISO strings, naive datetimes without timezone, or inverted ranges (`start_date >= end_date`) return HTTP 400.
-- **Response Format (HTTP 200):**
+- **Report Format:** Returned in the `result` field when the task succeeds, or directly with HTTP 200 from `GET /telemetry/report/sync`:
   ```json
   {
     "period": {
@@ -470,8 +470,8 @@ does not delete volumes. Persistence does not guarantee that every recent
 write survives a host failure. Rebuild worker and Flower after changing
 their Python code or dependencies.
 
-The worker can generate telemetry reports asynchronously. The HTTP endpoint
-is still synchronous; enqueuing and task-status endpoints are a later stage.
+The API enqueues telemetry reports asynchronously; the former synchronous
+report is available separately at `/telemetry/report/sync`.
 
 ### Task storage and retention
 
@@ -529,11 +529,22 @@ of `TASK_DATABASE_URL`. Provide the appropriate PostgreSQL URL to the Compose
 environment without committing credentials. SQLite task storage must be
 initialized again after this stage to create the new report table.
 
-The future producer must first call `register_telemetry_report` with normalized
-UTC dates, then enqueue `telemetry.generate_report` with the registered UUID
-both as the Celery task ID and its only argument. The task calls the existing
-report builder and persists the aggregated output; it does not change the
-existing synchronous endpoint or its cache.
+The API calls `register_telemetry_report` with normalized UTC dates, then
+enqueues `telemetry.generate_report` with the registered UUID as both Celery
+task ID and its only argument. The task calls the existing report builder and
+persists the aggregated output. The compatibility endpoint retains its cache.
+
+`GET /tasks/{task_id}` returns `task_id`, `status` and `result` (null until
+success). Celery `PENDING`, `RECEIVED` and `RETRY` map to `pending`; `STARTED`
+maps to `started`; `FAILURE` and `REVOKED` map to `failure`. Persisted terminal
+outcomes take precedence over Redis state. Unknown and private task IDs return
+404; expired results return 410 for as long as their registry entries remain.
+Only public telemetry tasks are exposed; private task authorization is not
+implemented. Database or broker failures return 503 without internal errors.
+If enqueue returns 503 with a `task_id`, publication is uncertain: Redis may
+have received the message despite the error. Keep that ID for reconciliation;
+do not blindly resubmit. An unconfirmed entry can remain pending and requires
+operator investigation.
 
 An execution has a 70-second soft limit and a 90-second hard limit; PostgreSQL
 connections time out after 5 seconds and statements after 60 seconds. Redis

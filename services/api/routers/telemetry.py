@@ -2,20 +2,26 @@
 
 Provides:
 - POST /telemetry/events: partial batch validation, bulk persistence, metadata logging.
-- GET /telemetry/report: technical metrics report with in-memory TTL caching.
+- GET /telemetry/report: enqueue a technical metrics report.
+- GET /telemetry/report/sync: synchronous report with in-memory TTL caching.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
+from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 
 from services.api.response_cache import response_cache
 from services.api.response_models import DetailErrorResponse
+from services.api.task_storage import register_telemetry_report
 from services.api.telemetry import (
     RawTelemetryBatch,
     TelemetryBatchResponse,
@@ -55,6 +61,10 @@ class TelemetryReportResponse(BaseModel):
 
     period: TelemetryReportPeriod
     metrics: TelemetryReportMetrics
+
+
+class TaskAcceptedResponse(BaseModel):
+    task_id: str
 
 
 def parse_report_dates(
@@ -181,6 +191,55 @@ def receive_events(payload: RawTelemetryBatch) -> TelemetryBatchResponse:
 
 @router.get(
     "/report",
+    response_model=TaskAcceptedResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        400: {"model": DetailErrorResponse, "description": "Invalid date range or format."},
+        503: {"description": "Task storage unavailable or enqueue could not be confirmed."},
+    },
+)
+def enqueue_telemetry_report(
+    response: Response,
+    start_date: Optional[str] = Query(None, description="Start date ISO 8601 with timezone (inclusive)"),
+    end_date: Optional[str] = Query(None, description="End date ISO 8601 with timezone (exclusive)"),
+) -> TaskAcceptedResponse | JSONResponse:
+    """Enqueue a report and return its task ID without waiting for processing."""
+    start_utc, end_utc = parse_report_dates(start_date, end_date)
+    if not os.environ.get("REDIS_URL", "").strip():
+        logger.error("state=enqueue_configuration_missing")
+        raise HTTPException(status_code=503, detail="Task broker not configured")
+    task_id = uuid4()
+    try:
+        register_telemetry_report(task_id, start_utc, end_utc)
+    except (SQLAlchemyError, RuntimeError, ValueError) as exc:
+        logger.error("task_id=%s state=registration_failed error=%s", task_id, type(exc).__name__)
+        raise HTTPException(status_code=503, detail="Task storage unavailable") from None
+
+    from kombu.exceptions import OperationalError as BrokerError
+    from redis.exceptions import RedisError
+    from services.celery_app import app
+
+    try:
+        app.send_task(
+            "telemetry.generate_report",
+            args=[str(task_id)],
+            task_id=str(task_id),
+            retry=False,
+        )
+    except (BrokerError, RedisError, OSError) as exc:
+        logger.error("task_id=%s state=enqueue_unconfirmed error=%s", task_id, type(exc).__name__)
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Task enqueue could not be confirmed", "task_id": str(task_id)},
+            headers={"Cache-Control": "no-store"},
+        )
+    logger.info("task_id=%s state=enqueued", task_id)
+    response.headers["Cache-Control"] = "no-store"
+    return TaskAcceptedResponse(task_id=str(task_id))
+
+
+@router.get(
+    "/report/sync",
     response_model=TelemetryReportResponse,
     status_code=status.HTTP_200_OK,
     responses={

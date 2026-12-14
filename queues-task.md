@@ -185,3 +185,9 @@ Se verificaron SQLite compartido entre contenedores y tras reiniciar el worker, 
 El worker ejecuta el generador existente de telemetría usando un ID como único argumento. El rango y el resultado agregado se guardan en la base de tareas; el resultado deja de ser consultable a las 24 horas y su limpieza física depende del proceso programado. La API todavía no encola trabajos: eso corresponde a la etapa 4.
 
 Se acordaron cuatro ejecuciones como máximo (inicial y tres reintentos), esperas de 2, 4 y 8 segundos y límites de 70/90 segundos. Se comprobó un reporte sintético, una entrega repetida, recuperación de una reserva expirada, reintentos con PostgreSQL detenido, la DLQ tras el cuarto intento y el fallo explícito con rollback cuando la DLQ no puede escribirse. La caída real del host y la integración HTTP quedan pendientes de validación posterior.
+
+## Etapa 4: API asíncrona
+
+`GET /telemetry/report` ahora encola y responde `202` con un ID; el contrato síncrono anterior se conserva en `GET /telemetry/report/sync`. `GET /tasks/{task_id}` expone el estado y, al completarse, el informe agregado. Las tareas privadas no se exponen. El mapeo de estados, errores y el caso de publicación no confirmada están documentados en [el README de la API](services/api/README.md#telemetry-report-worker).
+
+En Compose aislado se verificó el flujo hasta obtener un informe, los estados y errores, 404 para IDs privados/desconocidos, 410 al expirar y 503 con Redis detenido. Con el reporte bloqueado más de dos segundos, el encolado tardó 21,29 ms; una medición tras arrancar la API fue 150,57 ms. Son mediciones locales, no garantías de producción.
