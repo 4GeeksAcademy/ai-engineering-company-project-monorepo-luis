@@ -88,6 +88,8 @@ def get_telemetry_database_url() -> str:
 def create_telemetry_engine(db_url: Optional[str] = None) -> Engine:
     """Create a new SQLAlchemy engine for telemetry persistence."""
     url = normalize_db_url(db_url) if db_url else get_telemetry_database_url()
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
     connect_args: dict[str, Any] = {}
     engine_kwargs: dict[str, Any] = {"echo": False}
     if url.startswith("sqlite"):
