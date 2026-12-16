@@ -463,6 +463,48 @@ Redis's healthcheck, which indicates broker availability, not application
 readiness. Celery uses Redis as both broker and result backend and accepts
 JSON only. The worker runs with two processes and emits events for Flower.
 
+#### Supabase PostgreSQL configuration
+
+For a Supabase-backed task registry, copy the root `.env.queues.example` to
+`.env.queues` and set `DATABASE_URL` to the server-side PostgreSQL URI. The
+Compose configuration uses it for the inventory database and telemetry source,
+and as the default `TASK_DATABASE_URL`; set `TASK_DATABASE_URL` separately if
+task records should use another database. `SUPABASE_DB_URL` can override the
+telemetry source. The root `.env.queues` file is ignored by Git. Never use a
+Supabase anon key or put database credentials in frontend configuration.
+
+Use the Supabase PostgreSQL connection details from the dashboard. For hosts
+without IPv6 connectivity, use the transaction pooler URI and port shown by
+Supabase; URL-encode special characters in passwords. Keep the connection URI
+server-side and restrict network access where the hosting platform permits it.
+
+Before migration, back up the target database and check that these four table
+names do not already exist with incompatible definitions. Apply
+`004_async_tasks.sql`, `005_async_telemetry_reports.sql`, and
+`006_async_telemetry_outbox.sql` in that order using the Supabase SQL Editor
+or a trusted `psql` session. `001_telemetry_events.sql` is needed only if the
+telemetry source database does not already contain `public.telemetry_events`.
+When `DATABASE_URL` is set, API startup also runs `SQLModel.metadata.create_all`
+for inventory tables. Review the existing project schema and back it up before
+pointing the API at a database containing other applications' data.
+The migrations enable row-level security on queue tables. The server-side
+PostgreSQL role must be able to access those tables; keep them unavailable to
+anonymous/client roles. Do not expose the database URI to the browser.
+
+For local Docker validation with Supabase PostgreSQL and a local Redis broker:
+
+```powershell
+Copy-Item .env.queues.example .env.queues
+# Edit .env.queues locally; do not paste or commit its credentials.
+docker compose --env-file .env.queues --profile queues up -d --build backend redis worker task-dispatcher flower
+docker compose --env-file .env.queues --profile queues exec worker celery -A services.celery_app:app inspect ping
+```
+
+Apply the migrations before sending tasks. The Redis broker remains a separate
+service; a Supabase database alone does not provide the Redis broker required
+by Celery. For production, provide a managed Redis-compatible broker and secure
+network access instead of exposing local development ports.
+
 Redis uses append-only persistence in the `redis-data` volume and a 256 MB
 `noeviction` limit. At that limit writes can fail; monitor memory and handle
 enqueue errors explicitly when endpoints are integrated. Stopping services

@@ -11,6 +11,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+!.env.queues.example
 results.csv
 /services/api/data/
 /data/raw/telemetry_????-??-??.csv
