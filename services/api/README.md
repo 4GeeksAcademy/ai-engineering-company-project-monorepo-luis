@@ -473,10 +473,14 @@ task records should use another database. `SUPABASE_DB_URL` can override the
 telemetry source. The root `.env.queues` file is ignored by Git. Never use a
 Supabase anon key or put database credentials in frontend configuration.
 
-Use the Supabase PostgreSQL connection details from the dashboard. For hosts
-without IPv6 connectivity, use the transaction pooler URI and port shown by
-Supabase; URL-encode special characters in passwords. Keep the connection URI
-server-side and restrict network access where the hosting platform permits it.
+Use the Supabase PostgreSQL connection details from the dashboard. For these
+long-running Docker services, use a direct connection if IPv6 is available, or
+the session pooler on port 5432 if it is not. Do not default to transaction
+pooling for this persistent worker; use it only after confirming the app and
+driver are compatible with its session limitations. See
+[Supabase connection options](https://supabase.com/docs/guides/database/connecting-to-postgres).
+URL-encode special characters in passwords. Keep the URI server-side and
+restrict network access where the hosting platform permits it.
 
 Before migration, back up the target database and check that these four table
 names do not already exist with incompatible definitions. Apply
@@ -484,6 +488,25 @@ names do not already exist with incompatible definitions. Apply
 `006_async_telemetry_outbox.sql` in that order using the Supabase SQL Editor
 or a trusted `psql` session. `001_telemetry_events.sql` is needed only if the
 telemetry source database does not already contain `public.telemetry_events`.
+Check existing tables in the SQL Editor before applying migrations:
+
+```sql
+SELECT table_schema, table_name
+FROM information_schema.tables
+WHERE table_schema = 'public'
+  AND table_name IN (
+    'async_tasks',
+    'async_task_dead_letters',
+    'async_telemetry_reports',
+    'async_telemetry_outbox',
+    'telemetry_events'
+  )
+ORDER BY table_name;
+```
+
+If any queue table is already present, inspect its columns and constraints
+before applying `CREATE TABLE IF NOT EXISTS`; that statement does not upgrade
+an existing table to a newer definition.
 When `DATABASE_URL` is set, API startup also runs `SQLModel.metadata.create_all`
 for inventory tables. Review the existing project schema and back it up before
 pointing the API at a database containing other applications' data.
