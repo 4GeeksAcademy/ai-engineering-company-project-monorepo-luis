@@ -31,72 +31,73 @@ Cliente → FastAPI (productor) → Redis (broker) → Worker Celery → resulta
 
 ## Qué debes hacer
 
+Estado conciliado con la implementación y las evidencias de las etapas inferiores. Los apartados históricos describen lo que se había validado en cada momento, no necesariamente el estado actual. Una casilla marcada indica que existe implementación y evidencia, no una garantía de funcionamiento en producción.
+
 ### 1. Infraestructura y configuración
 
-- [ ] Añadir Redis a `docker-compose.yml` con imagen oficial, puerto estándar `6379` publicado para desarrollo y política de memoria `noeviction`.
-- [ ] Añadir Flower como servicio de monitoreo, conectado al mismo broker Redis y accesible en el puerto `5555` durante desarrollo.
-- [ ] Configurar API, worker y Flower para que usen el mismo `REDIS_URL`; no codificar credenciales ni URLs de producción.
-- [ ] Mantener la topología dev reproducible. No activar servicios ni scheduler en producción sin configuración/autorización documentadas.
-- [ ] Definir healthchecks/dependencias de arranque razonables: esperar disponibilidad del broker no debe confundirse con garantizar que la API/worker ya están listos.
+- [x] Añadir Redis a `docker-compose.yml` con imagen oficial, puerto estándar `6379` publicado para desarrollo y política de memoria `noeviction`.
+- [x] Añadir Flower como servicio de monitoreo, conectado al mismo broker Redis y accesible en el puerto `5555` durante desarrollo.
+- [x] Configurar API, worker y Flower para que usen el mismo `REDIS_URL`; no codificar credenciales ni URLs de producción.
+- [x] Mantener la topología dev reproducible. No activar servicios ni scheduler en producción sin configuración/autorización documentadas.
+- [x] Definir healthchecks/dependencias de arranque razonables: esperar disponibilidad del broker no debe confundirse con garantizar que la API/worker ya están listos.
 
 ### 2. Celery y tareas
 
-- [ ] Crear la aplicación Celery en `services/` (por ejemplo `services/celery_app.py`) configurando Redis como broker y backend de resultados.
-- [ ] Revisar la estructura del proyecto Python, Dockerfile y cómo instala `services/api/pyproject.toml`; documentar un comando de worker que realmente importe la app Celery dentro del contenedor/entorno soportado.
-- [ ] Medir operaciones candidatas existentes y elegir una operación pesada de la API. Documentar endpoint elegido, latencias de referencia con entradas sintéticas y justificación.
-- [ ] Crear al menos una tarea Celery que encapsule esa operación existente. Mantener su semántica y evitar duplicar lógica de negocio.
-- [ ] Configurar `max_retries=3` y backoff exponencial, con demora creciente entre intentos; no reintentar de inmediato ni reintentar indefinidamente errores permanentes.
-- [ ] Definir timeouts de tarea y de dependencias. Configurar confirmación de mensaje después del éxito según la semántica de Celery elegida; explicar qué ocurre ante caída de worker y posible entrega duplicada.
-- [ ] Hacer la operación idempotente o proteger efectos laterales frente a redelivery/reintentos. El cliente puede recibir mensajes duplicados en sistemas distribuidos.
+- [x] Crear la aplicación Celery en `services/` (por ejemplo `services/celery_app.py`) configurando Redis como broker y backend de resultados.
+- [x] Revisar la estructura del proyecto Python, Dockerfile y cómo instala `services/api/pyproject.toml`; documentar un comando de worker que realmente importe la app Celery dentro del contenedor/entorno soportado.
+- [x] Medir operaciones candidatas existentes y elegir una operación pesada de la API. Documentar endpoint elegido, latencias de referencia con entradas sintéticas y justificación.
+- [x] Crear al menos una tarea Celery que encapsule esa operación existente. Mantener su semántica y evitar duplicar lógica de negocio.
+- [x] Configurar `max_retries=3` y backoff exponencial, con demora creciente entre intentos; no reintentar de inmediato ni reintentar indefinidamente errores permanentes.
+- [x] Definir timeouts de tarea y de dependencias. Configurar confirmación de mensaje después del éxito según la semántica de Celery elegida; explicar qué ocurre ante caída de worker y posible entrega duplicada.
+- [x] Hacer la operación idempotente o proteger efectos laterales frente a redelivery/reintentos. El cliente puede recibir mensajes duplicados en sistemas distribuidos.
 - [x] Mantener los mensajes ligeros: IDs/referencias y parámetros mínimos validados, nunca el archivo/lote/payload voluminoso.
 
 ### 3. Entrada de datos y ciclo de vida
 
-- [ ] Para cualquier trabajo cuyo origen sea un upload o un lote, persistir primero el dato en un almacenamiento temporal compartido y acotado (o mecanismo equivalente) y encolar solo su referencia. El worker debe poder recuperar el dato independientemente del proceso API.
-- [ ] Documentar límites de tamaño, permisos, vida útil y limpieza del almacenamiento de entrada. No dejar ficheros temporales huérfanos tras éxito/fallo/cancelación.
-- [ ] Definir qué información del resultado es pequeña y segura para guardar en el backend de Celery y qué debe conservarse en almacenamiento durable consultable. No devolver ni registrar PII o contenido sensible innecesario.
-- [ ] Establecer expiración/retención de resultados y de entradas temporales; evitar que Redis se convierta en almacenamiento indefinido.
+- No aplica a la tarea elegida: almacenamiento temporal de uploads o lotes, sus límites, permisos y limpieza. El reporte consulta eventos ya persistidos y no recibe archivos.
+- [x] Definir qué información del resultado es pequeña y segura para guardar en el backend de Celery y qué debe conservarse en almacenamiento durable consultable. No devolver ni registrar PII o contenido sensible innecesario.
+- [x] Establecer expiración/retención de resultados; evitar que Redis se convierta en almacenamiento indefinido. La eliminación física de registros en la base requiere el comando de limpieza documentado.
 
 ### 4. Endpoints FastAPI
 
-- [ ] Cambiar el endpoint seleccionado para que valide/registre el trabajo, lo encole y responda inmediatamente con HTTP `202 Accepted` y `{"task_id":"..."}`; no esperar a que termine.
-- [ ] Añadir `GET /tasks/{task_id}` que devuelva `task_id`, `status` y `result` cuando exista.
-- [ ] Exponer estados reflejando Celery: `pending`, `started`, `success`, `failure`. Mapear explícitamente estados internos como `RETRY`/`RECEIVED` al contrato público y documentar ese mapeo.
-- [ ] Restringir resultados/IDs según la autenticación y privacidad del endpoint original; no permitir que consultar un ID revele el resultado de otro usuario si el recurso es privado.
-- [ ] Manejar Redis no disponible, ID desconocido y resultado expirado con respuestas claras y consistentes; no filtrar stack traces, credenciales ni argumentos del job.
+- [x] Cambiar el endpoint seleccionado para que valide/registre el trabajo, lo encole y responda inmediatamente con HTTP `202 Accepted` y `{"task_id":"..."}`; no esperar a que termine.
+- [x] Añadir `GET /tasks/{task_id}` que devuelva `task_id`, `status` y `result` cuando exista.
+- [x] Exponer estados reflejando Celery: `pending`, `started`, `success`, `failure`. Mapear explícitamente estados internos como `RETRY`/`RECEIVED` al contrato público y documentar ese mapeo.
+- [x] Restringir resultados/IDs según la autenticación y privacidad del endpoint original; no permitir que consultar un ID revele el resultado de otro usuario si el recurso es privado.
+- [x] Manejar Redis no disponible, ID desconocido y resultado expirado con respuestas claras y consistentes; no filtrar stack traces, credenciales ni argumentos del job.
 - [x] El endpoint de encolado debe responder en menos de 200 ms bajo las condiciones de la prueba, independientemente del tiempo de ejecución de la tarea.
 
 ### 5. Dead Letter Queue y persistencia
 
-- [ ] Tras superar tres reintentos, registrar el fallo en una DLQ persistente con, como mínimo, `task_id`, número de intento, mensaje de error y timestamp.
-- [ ] Elegir/justificar una tabla o almacenamiento durable compatible con la arquitectura existente. Mantener la DLQ separada de `pipeline_runs` y de los eventos de telemetría.
+- [x] Tras superar tres reintentos, registrar el fallo en una DLQ persistente con, como mínimo, `task_id`, número de intento, mensaje de error y timestamp.
+- [x] Elegir/justificar una tabla o almacenamiento durable compatible con la arquitectura existente. Mantener la DLQ separada de `pipeline_runs` y de los eventos de telemetría.
 - [x] Especificar el número total de ejecuciones intentadas sin ambigüedad: Celery `max_retries=3` normalmente significa hasta tres reintentos además del intento inicial; demostrar en prueba que el registro refleja el intento terminal esperado.
-- [ ] Evitar guardar secretos, tokens, contenido crudo o datos personales innecesarios en `error_message`; sanear errores externos sin perder diagnóstico útil.
+- [x] Evitar guardar secretos, tokens, contenido crudo o datos personales innecesarios en `error_message`; sanear errores externos sin perder diagnóstico útil.
 - [x] Probar fallo de escritura en DLQ y documentar cómo se detecta; no declarar que el fallo quedó registrado si la persistencia también falla.
 
 ### 6. Worker y operación
 
-- [ ] Ejecutar el worker como proceso/servicio Docker separado de FastAPI. La API no debe arrancar workers en lifespan, thread ni background task local.
-- [ ] Documentar cómo levantar, observar y detener API, broker, worker y Flower, además de cómo reiniciar tras un fallo.
+- [x] Ejecutar el worker como proceso/servicio Docker separado de FastAPI. La API no debe arrancar workers en lifespan, thread ni background task local.
+- [x] Documentar cómo levantar, observar y detener API, broker, worker y Flower, además de cómo reiniciar tras un fallo.
 - [x] Comprobar que detener FastAPI no detiene el worker y que mensajes pendientes permanecen disponibles en Redis con la configuración documentada.
-- [ ] Mantener controles de concurrencia/timeouts para que trabajos bloqueados no agoten todos los workers.
+- [x] Mantener controles de concurrencia/timeouts para que trabajos bloqueados no agoten todos los workers.
 
 ### 7. Logs y monitoreo
 
-- [ ] Cada ejecución registra `task_id`, número de intento, estado resultante y duración.
-- [ ] Los errores registran mensaje útil y completo conforme al README, evitando credenciales/PII y cuerpos completos de solicitudes.
-- [ ] Flower debe mostrar trabajos encolados, activos y completados; la demostración incluye al menos uno completado y uno fallido que aparezca en la DLQ.
-- [ ] Revisar que métricas/logs distingan enqueue, inicio, retry, éxito, fallo terminal y DLQ; evitar duplicar o exponer contenido del mensaje.
+- [x] Cada ejecución registra `task_id`, número de intento, estado resultante y duración.
+- [ ] Los errores registran mensaje útil y completo conforme al README, evitando credenciales/PII y cuerpos completos de solicitudes. Actualmente se registran categorías y tipos de excepción, no el mensaje completo: falta resolver esa discrepancia con el requisito literal sin exponer datos sensibles.
+- [ ] Flower debe mostrar trabajos encolados, activos y completados; la demostración incluye al menos uno completado y uno fallido que aparezca en la DLQ. La captura existente acredita tareas completadas y fallidas, pero no documenta una tarea activa.
+- [x] Revisar que métricas/logs distingan enqueue, inicio, retry, éxito, fallo terminal y DLQ; evitar duplicar o exponer contenido del mensaje.
 
 ### 8. Pruebas y documentación
 
-- [ ] Añadir pruebas de la app Celery, endpoints, reintentos/backoff, DLQ y serialización de mensajes. Usar Redis local de test o sustitutos controlados para unit tests; no usar producción.
+- [x] Añadir pruebas de la app Celery, endpoints, reintentos/backoff, DLQ y serialización de mensajes. Usar Redis local de test o sustitutos controlados para unit tests; no usar producción.
 - [x] Probar integración con Docker Compose: Redis disponible, API enqueue, worker procesa, consulta muestra estados y Flower observa.
 - [x] Medir el tiempo HTTP de enqueue y demostrar menos de 200 ms con tarea artificialmente lenta.
 - [x] Demostrar reintentos con fallos controlados, backoff no inmediato y registro en DLQ tras agotar intentos.
 - [x] Demostrar que el payload en broker contiene solo el identificador/referencia, no datos voluminosos.
-- [ ] Actualizar el README de API/servicio y documentación raíz del monorepo con arquitectura, variables, comandos, operación, límites y evidencias.
-- [ ] No modificar tareas/proyectos anteriores fuera de lo necesario; conservar sus tests y contratos.
+- [x] Actualizar el README de API/servicio y documentación raíz del monorepo con arquitectura, variables, comandos, operación, límites y evidencias.
+- [ ] No modificar tareas/proyectos anteriores fuera de lo necesario; conservar sus tests y contratos. La suite ampliada de API tuvo un error de preparación y no se repitió completa; ver «Suite ampliada de la API».
 
 ## Qué vamos a evaluar
 
@@ -108,8 +109,8 @@ Cliente → FastAPI (productor) → Redis (broker) → Worker Celery → resulta
 - [x] El worker es un proceso separado: detener FastAPI no detiene el worker ni elimina los mensajes en cola.
 - [x] Los mensajes contienen solo IDs/referencias, no archivos, datos voluminosos ni resultados completos.
 - [x] Flower muestra al menos una tarea completada y una fallida/en DLQ durante la demostración.
-- [ ] Redis, API, worker y Flower usan configuración común, documentada y libre de secretos versionados.
-- [ ] Las pruebas acreditan la operación elegida, manejo de fallos, duración, idempotencia/redelivery y persistencia de DLQ.
+- [x] Redis, API, worker y Flower usan configuración común, documentada y libre de secretos versionados.
+- [x] Las pruebas acreditan la operación elegida, manejo de fallos, duración, idempotencia/redelivery y persistencia de DLQ.
 
 ## Entrega exigida por 4Geeks
 
