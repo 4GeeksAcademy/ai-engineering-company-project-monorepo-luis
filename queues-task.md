@@ -97,7 +97,7 @@ Estado conciliado con la implementación y las evidencias de las etapas inferior
 - [x] Demostrar reintentos con fallos controlados, backoff no inmediato y registro en DLQ tras agotar intentos.
 - [x] Demostrar que el payload en broker contiene solo el identificador/referencia, no datos voluminosos.
 - [x] Actualizar el README de API/servicio y documentación raíz del monorepo con arquitectura, variables, comandos, operación, límites y evidencias.
-- [ ] No modificar tareas/proyectos anteriores fuera de lo necesario; conservar sus tests y contratos. La suite ampliada de API tuvo un error de preparación y no se repitió completa; ver «Suite ampliada de la API».
+- [ ] No modificar tareas/proyectos anteriores fuera de lo necesario; conservar sus tests y contratos. La suite de API se repitió con éxito, con dos pruebas omitidas; no se ejecutaron todas las suites del monorepo. Ver «Suite ampliada de la API».
 
 ## Qué vamos a evaluar
 
@@ -241,6 +241,8 @@ Transcurrieron aproximadamente 317 segundos entre el inicio del primer y el segu
 En Windows se ejecutó `pytest -q --tb=short --maxfail=2 services\api\tests` sobre una copia temporal del commit y un PostgreSQL desechable: **367 pruebas aprobadas, dos omitidas y un error de preparación**. La URL de la integración PostgreSQL seleccionó `psycopg`, que no estaba instalado; al ejecutar únicamente esa prueba con `postgresql+psycopg2`, el driver declarado por el proyecto, **pasó**. No se repitió la suite completa, por lo que no se afirma una ejecución completa sin errores.
 
 Las omisiones corresponden a una prueba que requiere `pass_fds` no disponible en Windows y a la comprobación del ejecutable `promote-admin`, cuya búsqueda en Windows no encontró el ejecutable instalado. Además, Prefect emitió un error de logging al cerrar su servidor temporal. Esta validación cubre la suite de la API, no todas las suites del monorepo.
+
+El 17 de diciembre se repitió una vez la suite de API en una copia aislada del commit `68f9e22`, con PostgreSQL desechable y `NIGHTLY_TEST_DATABASE_URL` usando `postgresql+psycopg2`: **368 pruebas aprobadas, dos omitidas y 121 subtests aprobados**, con código de salida 0. La integración PostgreSQL que antes falló en la preparación pasó dentro de esta ejecución. Se emitieron dos advertencias de deprecación y Prefect volvió a registrar `ValueError: I/O operation on closed file` al detener su servidor temporal después del resumen. Las dos omisiones y el alcance limitado a la API permanecen; esto no acredita una suite completa del monorepo.
 
 ## Comparación ampliada de candidatos
 
