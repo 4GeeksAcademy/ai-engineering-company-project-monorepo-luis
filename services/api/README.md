@@ -649,8 +649,11 @@ after attempt 1 started. This is not a host-failure or Redis durability test.
   `retry`, `success`, `failed`, `dlq`, and `storage_failed` as applicable.
   `attempt_finished` includes the attempt outcome and elapsed seconds;
   attempt 0 means no execution was claimed. A hard-killed worker cannot emit
-  its final log. Logs intentionally use error categories and exception types
-  rather than raw exception text, which may contain secrets or personal data.
+  its final log. Failure and retry logs include a complete application-defined
+  safe message and, where available, the exception type. DLQ logs include the
+  same sanitized message stored in the database. Raw external exception text
+  is intentionally omitted because it may contain secrets or personal data;
+  consequently this does not meet a literal requirement to log that raw text.
 - Inspect the most recent DLQ rows in the configured task database:
 
   ```bash

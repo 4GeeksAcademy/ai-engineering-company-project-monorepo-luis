@@ -85,7 +85,7 @@ Estado conciliado con la implementación y las evidencias de las etapas inferior
 ### 7. Logs y monitoreo
 
 - [x] Cada ejecución registra `task_id`, número de intento, estado resultante y duración.
-- [ ] Los errores registran mensaje útil y completo conforme al README, evitando credenciales/PII y cuerpos completos de solicitudes. Actualmente se registran categorías y tipos de excepción, no el mensaje completo: falta resolver esa discrepancia con el requisito literal sin exponer datos sensibles.
+- [ ] Los errores registran mensaje útil y completo conforme al README, evitando credenciales/PII y cuerpos completos de solicitudes. Se registra el mensaje seguro completo definido por la aplicación y el tipo de excepción cuando está disponible; no se registra el texto original de excepciones externas, que puede contener datos sensibles. Por tanto, el requisito literal de error completo queda como limitación para revisión.
 - [x] Flower debe mostrar trabajos encolados, activos y completados; la demostración incluye al menos uno completado y uno fallido que aparezca en la DLQ. Las capturas y sus límites se describen en «Etapa 6: pruebas y evidencia».
 - [x] Revisar que métricas/logs distingan enqueue, inicio, retry, éxito, fallo terminal y DLQ; evitar duplicar o exponer contenido del mensaje.
 
@@ -221,6 +221,8 @@ task_id=0840174c-0d41-4769-b241-5cd11b21a40d attempt=4 state=dlq
 La [captura de Flower](flower-stage6.png) muestra esa tarea fallida y tareas exitosas; la DLQ se consultó por separado. Los logs revisados no contenían la contraseña sintética usada en la prueba. El fallo de escritura de la DLQ se comprobó mediante un trigger SQLite: la transacción revierte y se informa el error, sin afirmar que el fallo haya quedado persistido.
 
 El 17 de diciembre se comprobó adicionalmente Flower con Redis local y un worker temporal aislado con una tarea sintética sin argumentos, independiente del reporte y de Supabase. Una [captura](flower-active.png) muestra la tarea en `STARTED`; otra [captura](flower-received.png) muestra una segunda tarea en `RECEIVED`, reservada por el worker mientras la primera seguía ejecutándose. La lista Redis de esa cola ya estaba vacía: `RECEIVED` no demuestra que el mensaje permaneciera en la lista del broker. La demostración de tareas completadas, fallidas y DLQ es la prueba separada descrita arriba.
+
+El 18 de diciembre se añadieron mensajes seguros completos a los logs de reintento, fallo y DLQ. Las siete pruebas focalizadas asíncronas pasaron; una comprobación aislada confirmó los mensajes de reintento y DLQ, el fallo de persistencia y la ausencia del detalle sintético de la excepción. Se mantiene la limitación sobre el texto original de errores externos indicada en el checklist.
 
 Siguen sin demostrarse la elección del endpoint más lento de toda la API y la recuperación ante caída real del host. No se ejecutó toda la suite del monorepo.
 

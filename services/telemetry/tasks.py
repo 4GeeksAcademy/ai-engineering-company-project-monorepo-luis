@@ -139,7 +139,7 @@ def _finish(task_id: UUID, token: UUID, report, attempt: int, error: str | None)
                 )
             )
     if error is not None:
-        logger.error("task_id=%s attempt=%s state=dlq", task_id, attempt)
+        logger.error('task_id=%s attempt=%s state=dlq message="%s"', task_id, attempt, error)
 
 
 @app.task(
@@ -181,7 +181,10 @@ def generate_report(self, task_id: str):
                     retries=self.request.retries,
                 )
             except BrokerError as exc:
-                logger.error("task_id=%s state=defer_failed error=%s", task_id, type(exc).__name__)
+                logger.error(
+                    'task_id=%s state=defer_failed error=%s message="Unable to defer task"',
+                    task_id, type(exc).__name__,
+                )
                 raise Reject("Unable to defer task", requeue=True) from None
             outcome = "deferred"
             raise Ignore()
@@ -189,7 +192,11 @@ def generate_report(self, task_id: str):
         if state == "exhausted":
             _finish(identifier, token, None, attempt, "Worker lost after maximum attempts")
             outcome = "failure"
-            logger.error("task_id=%s attempt=%s state=failed error=worker_lost", task_id, attempt)
+            logger.error(
+                'task_id=%s attempt=%s state=failed error=worker_lost '
+                'message="Worker lost after maximum attempts"',
+                task_id, attempt,
+            )
             raise RuntimeError("Telemetry report failed after maximum attempts")
 
         logger.info("task_id=%s attempt=%s state=started", task_id, attempt)
@@ -217,7 +224,8 @@ def generate_report(self, task_id: str):
                 _release(identifier, token)
                 delay = 2 ** attempt
                 logger.warning(
-                    "task_id=%s attempt=%s state=retry delay=%s error=%s",
+                    'task_id=%s attempt=%s state=retry delay=%s error=%s '
+                    'message="Telemetry storage temporarily unavailable"',
                     task_id, attempt, delay, type(exc).__name__,
                 )
                 outcome = "retry"
@@ -227,11 +235,16 @@ def generate_report(self, task_id: str):
                 ) from None
             _finish(identifier, token, None, attempt, "Telemetry storage temporarily unavailable")
             outcome = "failure"
-            logger.error("task_id=%s attempt=%s state=failed error=retry_exhausted", task_id, attempt)
+            logger.error(
+                'task_id=%s attempt=%s state=failed error=retry_exhausted '
+                'message="Telemetry storage temporarily unavailable"',
+                task_id, attempt,
+            )
             raise RuntimeError("Telemetry report failed after maximum attempts") from None
         except Exception as exc:
             logger.error(
-                "task_id=%s attempt=%s state=failed error=%s",
+                'task_id=%s attempt=%s state=failed error=%s '
+                'message="Telemetry report processing failed"',
                 task_id, attempt, type(exc).__name__,
             )
             _finish(identifier, token, None, attempt, "Telemetry report processing failed")
@@ -243,7 +256,11 @@ def generate_report(self, task_id: str):
         return {"task_id": task_id}
     except SoftTimeLimitExceeded:
         outcome = "timeout"
-        logger.error("task_id=%s attempt=%s state=timeout_outside_report", task_id, attempt)
+        logger.error(
+            'task_id=%s attempt=%s state=timeout_outside_report '
+            'message="Task timed out outside report processing"',
+            task_id, attempt,
+        )
         if attempt:
             raise Reject("Task timed out; requeueing", requeue=True) from None
         if self.request.retries < 3:
@@ -257,7 +274,8 @@ def generate_report(self, task_id: str):
         if attempt == 0 and self.request.retries < 3:
             delay = 2 ** (self.request.retries + 1)
             logger.warning(
-                "task_id=%s attempt=0 state=storage_retry delay=%s error=%s",
+                'task_id=%s attempt=0 state=storage_retry delay=%s error=%s '
+                'message="Task storage temporarily unavailable"',
                 task_id, delay, type(exc).__name__,
             )
             outcome = "storage_retry"
@@ -265,14 +283,16 @@ def generate_report(self, task_id: str):
                 exc=RuntimeError("Task storage temporarily unavailable"), countdown=delay
             ) from None
         logger.error(
-            "task_id=%s attempt=%s state=storage_failed error=%s",
+            'task_id=%s attempt=%s state=storage_failed error=%s '
+            'message="Task storage or DLQ persistence failed"',
             task_id, attempt, type(exc).__name__,
         )
         raise RuntimeError("Task storage or DLQ persistence failed") from None
     except SQLAlchemyError as exc:
         outcome = "storage_failure"
         logger.error(
-            "task_id=%s attempt=%s state=storage_failed error=%s",
+            'task_id=%s attempt=%s state=storage_failed error=%s '
+            'message="Task storage or DLQ persistence failed"',
             task_id, attempt, type(exc).__name__,
         )
         raise RuntimeError("Task storage or DLQ persistence failed") from None
