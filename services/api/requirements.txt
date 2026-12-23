@@ -1,4 +1,7 @@
 fastapi>=0.110.0
+celery>=5.7.0
+flower>=2.2.0
+redis>=8.1.0
 uvicorn>=0.28.0
 python-multipart>=0.0.9
 httpx>=0.27.0

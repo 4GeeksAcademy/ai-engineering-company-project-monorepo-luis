@@ -18,18 +18,101 @@ services:
 
   backend:
     build:
-      context: ./services
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: services/Dockerfile
     ports:
       - "8000:8000"
     volumes:
-      - ./services/api:/app/api:ro
+      - ./services/api:/app/services/api:ro
+      - backend-data:/app/services/api/data
+      - task-data:/var/lib/nexova/tasks
     env_file:
-      - .env.example
+      - ./services/api/.env.example
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      DATABASE_URL: ${DATABASE_URL:-}
+      SUPABASE_DB_URL: ${SUPABASE_DB_URL:-}
+      TASK_DATABASE_URL: ${TASK_DATABASE_URL:-${DATABASE_URL:-sqlite:////var/lib/nexova/tasks/tasks.db}}
+      NEXOVA_AUTH_DB_PATH: /app/services/api/data/auth.json
+      NEXOVA_SUPPLIERS_DB_PATH: /app/services/api/data/suppliers.json
+    networks:
+      - app-network
+
+  redis:
+    profiles: ["queues"]
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - app-network
+
+  worker:
+    profiles: ["queues"]
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+    command: ["celery", "-A", "services.celery_app:app", "worker", "--loglevel=info", "--concurrency=2", "--events"]
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      TASK_DATABASE_URL: ${TASK_DATABASE_URL:-${DATABASE_URL:-sqlite:////var/lib/nexova/tasks/tasks.db}}
+      SUPABASE_DB_URL: ${SUPABASE_DB_URL:-}
+      DATABASE_URL: ${DATABASE_URL:-}
+    volumes:
+      - task-data:/var/lib/nexova/tasks
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  task-dispatcher:
+    profiles: ["queues"]
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+    command: ["python", "-m", "services.api.task_dispatch"]
+    restart: unless-stopped
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      TASK_DATABASE_URL: ${TASK_DATABASE_URL:-${DATABASE_URL:-sqlite:////var/lib/nexova/tasks/tasks.db}}
+    volumes:
+      - task-data:/var/lib/nexova/tasks
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - app-network
+
+  flower:
+    profiles: ["queues"]
+    build:
+      context: .
+      dockerfile: services/Dockerfile
+    command: ["celery", "-A", "services.celery_app:app", "flower", "--address=0.0.0.0", "--port=5555"]
+    environment:
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+    ports:
+      - "127.0.0.1:5555:5555"
+    depends_on:
+      redis:
+        condition: service_healthy
     networks:
       - app-network
 
 networks:
   app-network:
     driver: bridge
+
+volumes:
+  backend-data:
+  redis-data:
+  task-data:
 

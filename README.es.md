@@ -7,6 +7,9 @@ _Plantilla base para proyectos transversales del Programa de Carrera en Ingenier
 
 _These instructions are also available in [English](./README.md)._
 
+Para ejecutar y monitorear las colas de tareas locales, consulta
+[infraestructura de colas y recuperación](services/api/README.md#local-queue-infrastructure).
+
 ---
 
 ## Propósito

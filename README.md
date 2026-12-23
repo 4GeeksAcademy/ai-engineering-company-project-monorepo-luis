@@ -7,6 +7,9 @@ _Base template for transversal projects in the AI Engineering Career Program —
 
 _Estas instrucciones tambien estan disponibles en [espanol](./README.es.md)._
 
+For local task queue setup, monitoring and recovery, see
+[queue infrastructure](services/api/README.md#local-queue-infrastructure).
+
 ---
 
 ## Purpose

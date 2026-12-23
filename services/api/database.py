@@ -38,6 +38,8 @@ def get_database_url() -> str:
 def create_db_engine(db_url: Optional[str] = None) -> Engine:
     """Create a new SQLModel/SQLAlchemy engine for the given or resolved URL."""
     url = normalize_database_url(db_url) if db_url else get_database_url()
+    if url.startswith("postgresql://"):
+        url = url.replace("postgresql://", "postgresql+psycopg2://", 1)
     connect_args = {}
     if url.startswith("sqlite"):
         connect_args["check_same_thread"] = False
